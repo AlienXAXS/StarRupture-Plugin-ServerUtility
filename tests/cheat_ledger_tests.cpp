@@ -217,6 +217,49 @@ static void Toggles()
 	}
 }
 
+// A Toggle with no game object (a setting the plugin keeps itself, such as the plant multiplier):
+// the ledger reads its prior and calls write on apply, release and RestorePlayer all the same.
+static void TargetLess()
+{
+	const auto Plant = [](Rig& r, int32_t mult)
+	{
+		Request q = r.Req(Kind::Toggle, "A", "plant", Value(mult));
+		q.target = Weak();
+		return q;
+	};
+	{   // release writes the prior back
+		Rig r; r.Seed(-1, "plant", Value(int32_t(1)));
+		CHECK(r.ledger.Apply(Plant(r, 3)));
+		CHECK(r.Live(-1, "plant") == Value(int32_t(3)) && r.writes == 1);
+		CHECK(r.ledger.Has(Kind::Toggle, "A", "feat", "plant"));
+		CHECK(r.ledger.Release(Kind::Toggle, "A", "feat", "plant"));
+		CHECK(r.Live(-1, "plant") == Value(int32_t(1)) && r.writes == 2 && r.ledger.Size() == 0);
+	}
+	{   // leave writes the prior back
+		Rig r; r.Seed(-1, "plant", Value(int32_t(1)));
+		CHECK(r.ledger.Apply(Plant(r, 5)));
+		r.ledger.RestorePlayer("B");
+		CHECK(r.ledger.Size() == 1);
+		r.ledger.RestorePlayer("A");
+		CHECK(r.Live(-1, "plant") == Value(int32_t(1)) && r.ledger.Size() == 0);
+	}
+	{   // a changed value writes again and keeps the first prior
+		Rig r; r.Seed(-1, "plant", Value(int32_t(1)));
+		CHECK(r.ledger.Apply(Plant(r, 2)));
+		CHECK(r.ledger.Apply(Plant(r, 4)));
+		CHECK(r.Live(-1, "plant") == Value(int32_t(4)) && r.writes == 2 && r.ledger.Size() == 1);
+		r.ledger.RestoreAll();
+		CHECK(r.Live(-1, "plant") == Value(int32_t(1)) && r.ledger.Size() == 0);
+	}
+	{   // world end drops it without a write: the plugin clears its own copy
+		Rig r; r.Seed(-1, "plant", Value(int32_t(1)));
+		r.ledger.Apply(Plant(r, 3));
+		const int before = r.writes;
+		r.ledger.OnWorldEnd();
+		CHECK(r.writes == before && r.ledger.Size() == 0);
+	}
+}
+
 // A follow Toggle belongs to the player: a respawn moves it to the new pawn's object.
 static void Follow()
 {
@@ -1467,6 +1510,7 @@ static void PendingWrites()
 int main()
 {
 	Toggles();
+	TargetLess();
 	Follow();
 	FollowBack();
 	Composed();

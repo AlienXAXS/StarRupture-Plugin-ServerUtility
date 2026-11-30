@@ -1345,7 +1345,8 @@ static void PlantTests()
 	{
 		f.available = false;
 		CHECK(!OpPlant::Available());
-		CHECK(OpPlant::Handle(ctx, PlantReq("2")).reason == OpPlant::kTextOff);
+		const Result r = OpPlant::Handle(ctx, PlantReq("2"));
+		CHECK(r.status == CheatWire::Status::Refused && r.reason == OpPlant::kTextOff);
 		f.available = true;
 	}
 
@@ -1353,8 +1354,26 @@ static void PlantTests()
 	OpPlant::SetEnv(OpPlant::Env());
 	CHECK(!OpPlant::Available());
 	CHECK(OpPlant::StateFields("p1").empty());
+	CHECK(OpPlant::Handle(ctx, PlantReq("2")).reason == "This server can't do this yet.");
 
 	CHECK(std::string(OpPlant::kFeature) == "inventory" && std::string(OpPlant::kSlot) == "plant");
+
+	// Only plant says "can't do this yet"; the ops whose keys did not resolve keep the build text.
+	CHECK(std::string(OpPlant::kTextOff) == "This server can't do this yet.");
+	CHECK(std::string(OpMine::kTextOff) == "Not available on this server's game build.");
+	CHECK(std::string(OpBuild::kTextOff) == "Not available on this server's game build.");
+	CHECK(std::string(OpGrid::kTextOff) == "Not available on this server's game build.");
+
+	// PlantMath::Scaled: the count the pickup gives.
+	CHECK(PlantMath::Scaled(3, 2) == 6);
+	CHECK(PlantMath::Scaled(4, 5) == 20);
+	CHECK(PlantMath::Scaled(3, 1) == 3 && PlantMath::Scaled(INT32_MAX, 1) == INT32_MAX);
+	CHECK(PlantMath::Scaled(3, 0) == 3 && PlantMath::Scaled(3, -4) == 3);
+	CHECK(PlantMath::Scaled(0, 3) == 0 && PlantMath::Scaled(-2, 3) == -2);
+	CHECK(PlantMath::Scaled(3, 9) == 15);                                   // the multiplier clamps to 5
+	CHECK(PlantMath::Scaled(INT32_MAX / 2, 5) == INT32_MAX);               // the product caps at the largest int32
+	CHECK(PlantMath::Scaled(INT32_MAX, 2) == INT32_MAX);
+	CHECK(PlantMath::Scaled(INT32_MAX / 5, 5) == (INT32_MAX / 5) * 5);     // just under the cap stays exact
 }
 
 // A fake build game: the calls recorded, the hook installs counted per part.
