@@ -269,7 +269,6 @@ namespace AdminClient
 		rulesAssembling_ = false;
 		rulesNext_ = rulesParts_ = 0;
 		rulesBuilding_ = PlayerRules();
-		rulesRetried_ = false;
 		havePlayerRules_ = false;
 		playerRules_ = PlayerRules();
 		++playerRulesVersion_;
@@ -468,21 +467,15 @@ namespace AdminClient
 			playerRules_ = std::move(rulesBuilding_);
 			rulesBuilding_ = PlayerRules();
 			havePlayerRules_ = true;
-			rulesRetried_ = false;
 			++playerRulesVersion_;
 		}
 	}
 
 	void Client::AbortPlayerRules()
 	{
-		// The list on show stays. One re-request, like a broken snapshot, then nothing more.
+		// The list on show stays; no re-request, since the server answers a connection once. The next push replaces it.
 		rulesAssembling_ = false;
 		rulesBuilding_ = PlayerRules();
-		if (rulesRetried_) return;
-		rulesRetried_ = true;
-		Message m;
-		m.tag = Tag::PlayerRulesReq;
-		Send(m);
 	}
 
 	void Client::AbortSnapshot()

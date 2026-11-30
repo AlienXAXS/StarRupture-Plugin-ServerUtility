@@ -170,7 +170,6 @@ namespace AdminClient
 		bool rulesAssembling_ = false;
 		uint32_t rulesNext_ = 0, rulesParts_ = 0;      // the next expected part index and the total
 		AdminWire::PlayerRules rulesBuilding_;
-		bool rulesRetried_ = false;                    // one automatic re-request per broken assembly
 		bool havePlayerRules_ = false;
 		AdminWire::PlayerRules playerRules_;           // the list on show; replaced only by a complete reply
 		uint32_t playerRulesVersion_ = 0;

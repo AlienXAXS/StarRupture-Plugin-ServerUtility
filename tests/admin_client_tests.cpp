@@ -1142,7 +1142,8 @@ int main()
 			&& v.playerRulesVersion != version1);
 	}
 
-	// A broken assembly keeps the list on show, asks again once and then stops asking.
+	// A broken assembly keeps the list on show and asks for nothing: the server answers a connection once,
+	// so only its next push replaces the list.
 	{
 		Rig r;
 		r.Ready();
@@ -1157,18 +1158,13 @@ int main()
 
 		r.Clear();
 		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);   // skips page 1: broken
-		CHECK(r.Count(Tag::PlayerRulesReq) == 1 && r.Sent().size() == 1);
+		CHECK(r.Sent().empty());
 		CHECK(r.View().playerRules.message == "kept" && r.View().playerRules.mods.size() == 2);
 		r.FeedRaw(pages[1]);                         // the rest of the same reply arrives out of order
-		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);   // broken again
-		CHECK(r.Count(Tag::PlayerRulesReq) == 1 && r.Sent().size() == 1);   // no second re-request
-		CHECK(r.View().playerRules.message == "kept");
+		CHECK(r.Sent().empty() && r.View().playerRules.message == "kept");
 
-		// A complete reply makes the next break worth one more re-request.
-		for (const std::string& page : pages) r.FeedRaw(page);
-		r.Clear();
-		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);
-		CHECK(r.Count(Tag::PlayerRulesReq) == 1);
+		for (const std::string& page : pages) r.FeedRaw(page);   // a later complete push still replaces it
+		CHECK(r.Sent().empty() && r.View().playerRules.message == "kept" && r.View().playerRules.mods.size() == 2);
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
