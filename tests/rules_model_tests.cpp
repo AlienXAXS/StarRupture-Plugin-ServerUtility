@@ -63,6 +63,7 @@ namespace
 		std::function<InGameAdminModel::OpsOutcome(const std::string&, const std::string&,
 		                                           const std::vector<AdminWire::Op>&, uint32_t)> runOps;
 		std::function<void(const std::vector<std::string>&)> catalogPush;
+		std::function<AdminWire::PlayerRules(uint64_t, const std::string&)> playerRules;
 	};
 
 	std::unique_ptr<InGameAdminModel::Server> MakeIga(IgaEnv& e)
@@ -80,6 +81,7 @@ namespace
 		env.snapshot = e.snapshot;
 		env.runOps = e.runOps;
 		env.catalogPush = e.catalogPush;
+		env.playerRules = e.playerRules;
 		return std::make_unique<InGameAdminModel::Server>(env);
 	}
 
@@ -1321,6 +1323,174 @@ static void PushGateTests()
 	}
 }
 
+// A player's read-only view of the host rules: each feature's result for that player, the gate that
+// lets a non-admin ask for it, and that the reply holds nothing else.
+static void PlayerRulesTests()
+{
+	using AdminWire::Tag;
+	const std::string path = (std::filesystem::temp_directory_path() / "su-iga-player-rules-test.txt").string();
+	std::filesystem::remove(path);
+
+	RulesModel::Model model;
+	model.defaultDeny = false;
+	model.message = "Be kind";
+	model.minLoaderVersion = "9.9.9";
+	std::string err;
+	CHECK(RulesModel::SetRule(model, "Mod.off", true, err));
+	CHECK(RulesModel::SetRule(model, "Mod.on", false, err));
+	CHECK(RulesModel::SetRuleAdminsOnly(model, "Mod.staff", err));
+	const std::vector<std::pair<std::string, std::string>> features =
+		{ { "Mod", "off" }, { "Mod", "staff" }, { "Mod", "on" }, { "Mod", "plain" }, { "Wide", "x" } };
+
+	// The per-player result is Resolve for each feature, in the order given.
+	{
+		const auto states = RulesModel::PlayerFeatureStates(model, RulesModel::PlayerFlags(), features);
+		CHECK(states.size() == 5);
+		CHECK(!states[0].allowed);   // turned off
+		CHECK(!states[1].allowed);   // admins only reads as turned off for a plain player
+		CHECK(states[2].allowed);    // allowed
+		CHECK(states[3].allowed);    // no row: the default allows
+		CHECK(states[4].allowed);
+		for (size_t i = 0; i < states.size(); ++i)
+			CHECK(states[i].plugin == features[i].first && states[i].id == features[i].second
+			      && states[i].allowed == RulesModel::Resolve(model, RulesModel::PlayerFlags(), features[i].first, features[i].second).allowed);
+
+		// The player's own Sections allowance beats the exact deny row.
+		RulesModel::PlayerFlags own;
+		own.sections = { "Mod.off" };
+		const auto ownStates = RulesModel::PlayerFeatureStates(model, own, features);
+		CHECK(ownStates[0].allowed && !ownStates[1].allowed);
+		for (size_t i = 0; i < ownStates.size(); ++i)
+			CHECK(ownStates[i].allowed == RulesModel::Resolve(model, own, features[i].first, features[i].second).allowed);
+
+		// A whole-mod allow stays an allow under a deny default; another mod is turned off.
+		RulesModel::Model wide;
+		wide.defaultDeny = true;
+		CHECK(RulesModel::SetRule(wide, "Wide.*", false, err));
+		const auto wideStates = RulesModel::PlayerFeatureStates(wide, RulesModel::PlayerFlags(), { { "Wide", "x" }, { "Wide", "y" }, { "Other", "z" } });
+		CHECK(wideStates[0].allowed && wideStates[1].allowed && !wideStates[2].allowed);
+	}
+
+	// The server's answer for one connection, built the way the plugin does: the host message and
+	// the player's own result for each catalog feature.
+	int built = 0;
+	IgaEnv e;
+	e.path = path;
+	e.rulesFlagged = { "r1" };
+	e.admins = { "a1" };
+	e.snapshot = [] { return IgaState(1, 1); };
+	e.playerRules = [&](uint64_t, const std::string& id)
+	{
+		++built;
+		RulesModel::PlayerFlags f;
+		if (id == "r1") f.sections = { "Mod.off" };
+		AdminWire::PlayerRules r;
+		r.message = model.message;
+		for (const RulesModel::FeatureState& s : RulesModel::PlayerFeatureStates(model, f, features))
+		{
+			if (r.mods.empty() || r.mods.back().plugin != s.plugin) { r.mods.emplace_back(); r.mods.back().plugin = s.plugin; }
+			r.mods.back().features.push_back({ s.id, s.id, s.allowed });
+		}
+		return r;
+	};
+	auto s = MakeIga(e);
+
+	AdminWire::Message req; req.tag = Tag::PlayerRulesReq;
+	AdminWire::Message snap; snap.tag = Tag::Snap; snap.sections = "all";
+	AdminWire::Message prove; prove.tag = Tag::Prove; prove.proof = std::string(64, '0');
+
+	// The decoded features of a reply, "Plugin.id=1|0", and its host message (part 0).
+	const auto flat = [](const std::vector<std::string>& raw, std::string& message, uint32_t& parts)
+	{
+		std::vector<std::string> out;
+		for (const AdminWire::Message& m : IgaDecode(raw))
+		{
+			CHECK(m.tag == Tag::PlayerRules);
+			if (m.part == 0) { message = m.text; parts = m.parts; }
+			for (const AdminWire::PlayerFeature& f : m.rulesMod.features)
+				out.push_back(m.rulesMod.plugin + "." + f.id + (f.allowed ? "=1" : "=0"));
+		}
+		return out;
+	};
+
+	// A non-admin connection told "none": silent to everything but the rules request.
+	CHECK(IgaRole(IgaSend(*s, 1, "p9", IgaHello())) == "none");
+	CHECK(IgaRaw(*s, 1, "p9", snap).empty());
+	CHECK(IgaRaw(*s, 1, "p9", IgaOps(1, 7, { { "policy.default", { "allow" } } })).empty());
+	CHECK(IgaRaw(*s, 1, "p9", IgaPair("0000000000", kSecretA)).empty());
+	CHECK(IgaRaw(*s, 1, "p9", prove).empty());
+	CHECK(IgaRaw(*s, 1, "p9", IgaHello()).empty());
+	CHECK(built == 0);
+	{
+		std::string message; uint32_t parts = 0;
+		const auto got = flat(IgaRaw(*s, 1, "p9", req), message, parts);
+		CHECK(built == 1 && message == "Be kind" && parts >= 1);
+		CHECK(got.size() == 5 && got[0] == "Mod.off=0" && got[1] == "Mod.staff=0" && got[2] == "Mod.on=1" && got[3] == "Mod.plain=1" && got[4] == "Wide.x=1");
+		CHECK(IgaRaw(*s, 1, "p9", snap).empty());   // still silent after it
+	}
+
+	// A flagged player that has paired is told "paired" and has no admin tool: same gate, own result.
+	{
+		std::string code;
+		CHECK(s->IssueCode("r1", code, err));
+		CHECK(!IgaChallenge(*s, 2, "r1").empty());
+		CHECK(IgaRole(IgaSend(*s, 2, "r1", IgaPair(code, kSecretA))) == "paired");
+		CHECK(IgaRaw(*s, 2, "r1", snap).empty());
+		CHECK(IgaRaw(*s, 2, "r1", IgaOps(1, 7, { { "policy.default", { "allow" } } })).empty());
+		std::string message; uint32_t parts = 0;
+		const auto got = flat(IgaRaw(*s, 2, "r1", req), message, parts);
+		CHECK(got.size() == 5 && got[0] == "Mod.off=1" && got[1] == "Mod.staff=0");   // its own Sections allowance
+	}
+
+	// An admin is unchanged: no reply to the rules request, the snapshot as before.
+	{
+		const auto reply = IgaMakeProven(*s, 3, "a1");
+		CHECK(IgaDecode(reply).size() >= 1);
+		CHECK(IgaRaw(*s, 3, "a1", req).empty());
+		CHECK(!IgaRaw(*s, 3, "a1", snap).empty());
+	}
+
+	// A connection that has not said hello gets nothing, and neither does any with the tool off.
+	CHECK(IgaRaw(*s, 4, "p8", req).empty());
+	{
+		IgaEnv off; off.path = path; off.on = false; off.playerRules = e.playerRules;
+		auto so = MakeIga(off);
+		CHECK(IgaRaw(*so, 1, "p9", req).empty());
+	}
+
+	// The reply holds no rule key, no minimum version and nothing of another player.
+	{
+		const std::vector<std::string> raw = IgaRaw(*s, 1, "p9", req);
+		CHECK(!raw.empty());
+		for (const std::string& r : raw)
+		{
+			CHECK(r.find("9.9.9") == std::string::npos);
+			CHECK(r.find("Mod.off") == std::string::npos && r.find("Mod.staff") == std::string::npos && r.find("Wide.*") == std::string::npos);
+			CHECK(r.find("r1") == std::string::npos && r.find("a1") == std::string::npos);
+			CHECK(r.find("default") == std::string::npos && r.find("admins") == std::string::npos && r.find("deny") == std::string::npos);
+		}
+	}
+
+	// It goes through the rate limiter: a burst is answered up to the bucket, then dropped, with one audit line.
+	{
+		IgaEnv lim; lim.path = path; lim.playerRules = e.playerRules;
+		auto sl = MakeIga(lim);
+		CHECK(IgaRole(IgaSend(*sl, 1, "p9", IgaHello())) == "none");
+		int answered = 0;
+		for (int i = 0; i < 300; ++i)
+			if (!IgaRaw(*sl, 1, "p9", req).empty()) ++answered;
+		CHECK(answered > 0 && answered < 100);
+		CHECK(IgaRaw(*sl, 1, "p9", req).empty());
+		int limitLines = 0;
+		for (const std::string& a : lim.audit)
+			if (a.find("sent too many requests") != std::string::npos) ++limitLines;
+		CHECK(limitLines == 1);
+		lim.now += 60;   // the bucket refills
+		CHECK(!IgaRaw(*sl, 1, "p9", req).empty());
+	}
+	std::filesystem::remove(path);
+}
+
 int main()
 {
 	std::vector<std::string> w;
@@ -2230,6 +2400,7 @@ int main()
 	ProofGateTests();
 	ProofHoldTests();
 	PushGateTests();
+	PlayerRulesTests();
 
 	// Mod names with single inner spaces, as the mod loader allows them.
 	{
