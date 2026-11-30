@@ -1018,6 +1018,103 @@ int main()
 		CHECK(v.status == Status::Ready && v.snapshot.revision == 8 && v.snapshot.stackSize == -1 && !v.snapshot.stackAvailable);
 	}
 
+	// A player who is not an admin asks once for their own rules and shows the paged answer.
+	{
+		Rig r;
+		r.Ready();
+		r.Clear();
+		r.Feed(Welcome(kRoleNone));
+		CHECK(r.St() == Status::NotAdmin);
+		CHECK(r.Count(Tag::PlayerRulesReq) == 1 && r.Sent().size() == 1);
+		CHECK(!r.View().havePlayerRules);
+
+		PlayerRules rules;
+		rules.message = "Flying is off here";
+		PlayerRulesMod mod; mod.plugin = "ModA";
+		for (int i = 0; i < 40; ++i)
+			mod.features.push_back({ "feature-" + std::to_string(i), "A feature with a longish label " + std::to_string(i), (i % 3) != 0 });
+		rules.mods.push_back(mod);
+		rules.mods.push_back({ "ModB", { { "x", "X", true } } });
+		const std::vector<std::string> pages = EncodePlayerRules(rules);
+		CHECK(pages.size() > 3);
+		for (size_t i = 0; i + 1 < pages.size(); ++i) { r.FeedRaw(pages[i]); CHECK(!r.View().havePlayerRules); }   // not shown half-way
+		r.FeedRaw(pages.back());
+		AdminClient::View v = r.View();
+		CHECK(v.havePlayerRules && v.status == Status::NotAdmin && v.playerRules.message == "Flying is off here");
+		CHECK(v.playerRules.mods.size() == 2 && v.playerRules.mods[0].plugin == "ModA" && v.playerRules.mods[0].features.size() == 40);
+		CHECK(v.playerRules.mods[0].features[0].id == "feature-0" && !v.playerRules.mods[0].features[0].allowed
+			&& v.playerRules.mods[0].features[1].allowed && v.playerRules.mods[0].features[39].id == "feature-39");
+		CHECK(v.playerRules.mods[1].plugin == "ModB" && v.playerRules.mods[1].features.size() == 1);
+		CHECK(!v.haveSnapshot && v.snapshot.mods.empty() && v.snapshot.rules.empty());   // never an admin snapshot
+
+		// Asked once: a second welcome none sends nothing more, and a repeated reply changes nothing.
+		r.Clear();
+		r.Feed(Welcome(kRoleNone));
+		r.FeedRaw(pages[0]);
+		CHECK(r.Sent().empty());
+		CHECK(r.View().playerRules.mods.size() == 2);
+
+		// A new connection starts over.
+		r.client->OnServerReady();
+		CHECK(!r.View().havePlayerRules && r.View().playerRules.mods.empty());
+	}
+
+	// A paired connection (no admin tool) asks too.
+	{
+		Rig r;
+		r.Ready();
+		r.Feed(Welcome(kRolePaired));
+		CHECK(r.St() == Status::NotAdmin && r.Count(Tag::PlayerRulesReq) == 1);
+	}
+
+	// An admin and a server that needs pairing or an update never send the request.
+	{
+		Rig a;
+		MakeReady(a);
+		CHECK(a.St() == Status::Ready && a.Count(Tag::PlayerRulesReq) == 0);
+		Rig b;
+		b.Ready();
+		b.Feed(Welcome(kRolePair));
+		CHECK(b.St() == Status::PairNeeded && b.Count(Tag::PlayerRulesReq) == 0);
+		Rig c;
+		c.Ready();
+		c.Feed(Welcome(kRoleUpdate));
+		CHECK(c.Count(Tag::PlayerRulesReq) == 0);
+		// A reply nobody asked for is ignored.
+		PlayerRules rules; rules.message = "x";
+		for (const std::string& page : EncodePlayerRules(rules)) { a.FeedRaw(page); b.FeedRaw(page); }
+		CHECK(!a.View().havePlayerRules && !b.View().havePlayerRules);
+	}
+
+	// A server older than the request never answers: the client shows no rules, sends nothing more and does not wait.
+	{
+		Rig r;
+		r.Ready();
+		r.Feed(Welcome(kRoleNone));
+		r.Clear();
+		r.clock += 600;
+		CHECK(r.St() == Status::NotAdmin && !r.View().havePlayerRules);
+		r.client->Tick();
+		CHECK(r.Sent().empty());
+	}
+
+	// Broken replies are dropped without a half-built view: an out-of-order page, a changed total, a reply for a stale part 0.
+	{
+		Rig r;
+		r.Ready();
+		r.Feed(Welcome(kRoleNone));
+		PlayerRules rules; rules.message = "m";
+		rules.mods.push_back({ "ModA", { { "a", "A", true } } });
+		rules.mods.push_back({ "ModB", { { "b", "B", true } } });
+		const std::vector<std::string> pages = EncodePlayerRules(rules);
+		CHECK(pages.size() == 3);
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);   // skips page 1
+		r.FeedRaw(pages[1]);
+		CHECK(!r.View().havePlayerRules);
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[1]); r.FeedRaw(pages[2]);   // a clean run completes
+		CHECK(r.View().havePlayerRules && r.View().playerRules.mods.size() == 2);
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

@@ -265,6 +265,12 @@ namespace AdminClient
 		applyReqId_ = 0;
 		lastResult_.clear();
 		lastResultIsError_ = false;
+		rulesRequested_ = false;
+		rulesAssembling_ = false;
+		rulesNext_ = rulesParts_ = 0;
+		rulesBuilding_ = PlayerRules();
+		havePlayerRules_ = false;
+		playerRules_ = PlayerRules();
 	}
 
 	void Client::OnServerReady()
@@ -319,6 +325,8 @@ namespace AdminClient
 		out.lastResultIsError = lastResultIsError_;
 		out.applyPending = applyReqId_ != 0;
 		out.pairPending = !pendingSecret_.empty();
+		out.havePlayerRules = havePlayerRules_;
+		out.playerRules = playerRules_;
 	}
 
 	void Client::OnPacket(const uint8_t* data, size_t size)
@@ -340,6 +348,7 @@ namespace AdminClient
 		case Tag::SnapBegin: case Tag::SnapPolicy: case Tag::SnapRule: case Tag::SnapMin: case Tag::SnapDefault: case Tag::SnapAdmins:
 		case Tag::SnapServer: case Tag::SnapMod: case Tag::SnapPlayer: case Tag::SnapEnd:
 			HandleSnapshotPart(m, size); break;
+		case Tag::PlayerRules: HandlePlayerRules(m); break;
 		default: break;
 		}
 	}
@@ -397,6 +406,7 @@ namespace AdminClient
 			pendingAddress_.clear();
 			// Admin: the server pushes the snapshot with this welcome. Paired: no admin tool.
 			status_ = m.role == kRoleAdmin ? Status::Ready : Status::NotAdmin;
+			if (status_ == Status::NotAdmin) RequestPlayerRules();
 			return;
 		}
 		if (m.role == kRolePair && !pendingSecret_.empty())
@@ -408,9 +418,54 @@ namespace AdminClient
 		}
 		pendingSecret_.clear();
 		pendingAddress_.clear();
-		if (m.role == kRoleNone) status_ = Status::NotAdmin;
+		if (m.role == kRoleNone) { status_ = Status::NotAdmin; RequestPlayerRules(); }
 		else if (m.role == kRoleUpdate) status_ = Status::UpdateClient;
 		else if (m.role == kRolePair) status_ = Status::PairNeeded;
+	}
+
+	void Client::RequestPlayerRules()
+	{
+		if (rulesRequested_) return;
+		rulesRequested_ = true;
+		Message m;
+		m.tag = Tag::PlayerRulesReq;
+		Send(m);
+	}
+
+	void Client::HandlePlayerRules(const Message& m)
+	{
+		// Only the answer to our own request, in order; anything else is dropped and the old line stays.
+		if (!rulesRequested_ || status_ != Status::NotAdmin || havePlayerRules_) return;
+		if (m.part == 0)
+		{
+			rulesBuilding_ = PlayerRules();
+			rulesBuilding_.message = m.text;
+			rulesNext_ = 0;
+			rulesParts_ = m.parts;
+			rulesAssembling_ = true;
+		}
+		if (!rulesAssembling_ || m.part != rulesNext_ || m.parts != rulesParts_)
+		{
+			rulesAssembling_ = false;
+			rulesBuilding_ = PlayerRules();
+			return;
+		}
+		if (!m.rulesMod.features.empty())
+		{
+			if (m.cont && !rulesBuilding_.mods.empty() && rulesBuilding_.mods.back().plugin == m.rulesMod.plugin)
+			{
+				auto& f = rulesBuilding_.mods.back().features;
+				f.insert(f.end(), m.rulesMod.features.begin(), m.rulesMod.features.end());
+			}
+			else rulesBuilding_.mods.push_back(m.rulesMod);
+		}
+		if (++rulesNext_ == rulesParts_)
+		{
+			rulesAssembling_ = false;
+			playerRules_ = std::move(rulesBuilding_);
+			rulesBuilding_ = PlayerRules();
+			havePlayerRules_ = true;
+		}
 	}
 
 	void Client::AbortSnapshot()

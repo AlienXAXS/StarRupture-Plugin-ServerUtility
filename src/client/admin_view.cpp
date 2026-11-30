@@ -361,4 +361,28 @@ namespace AdminView
 	{
 		return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
 	}
+
+	PlayerRulesInput PlayerRulesInputOf(const PlayerRules& r)
+	{
+		PlayerRulesInput in;
+		in.message = r.message;
+		for (const PlayerRulesMod& mod : r.mods)
+		{
+			ModInfo info;
+			info.plugin = mod.plugin;
+			for (const PlayerFeature& f : mod.features)
+			{
+				info.features.push_back({ f.id, f.label });
+				in.allowed[mod.plugin + "." + f.id] = f.allowed;
+			}
+			in.mods.push_back(std::move(info));
+		}
+		return in;
+	}
+
+	const char* PlayerRuleText(const PlayerRulesInput& in, const std::string& key)
+	{
+		const auto it = in.allowed.find(key);
+		return it != in.allowed.end() && it->second ? "Allowed" : "Turned off";
+	}
 }

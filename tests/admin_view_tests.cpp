@@ -259,6 +259,32 @@ int main()
 	// Count labels: singular only for one.
 	CHECK(CountLabel(0, "mod") == "0 mods" && CountLabel(1, "mod") == "1 mod" && CountLabel(2, "mod") == "2 mods");
 
+	// The read-only rules view's input: the mods tab's own mod list plus the player's state per feature.
+	{
+		PlayerRules r;
+		r.message = "Be nice";
+		r.mods.push_back({ "Alpha", { { "fly", "Flying", true }, { "build", "", false } } });
+		r.mods.push_back({ "Beta", { { "fly", "Beta flying", false } } });
+		const PlayerRulesInput in = PlayerRulesInputOf(r);
+		CHECK(in.message == "Be nice");
+		CHECK(in.mods.size() == 2 && in.mods[0].plugin == "Alpha" && in.mods[0].features.size() == 2);
+		CHECK(in.mods[0].features[0].id == "fly" && in.mods[0].features[0].label == "Flying" && in.mods[0].features[1].label.empty());
+		CHECK(in.mods[0].version.empty() && in.mods[0].wire.empty());
+		CHECK(in.allowed.size() == 3);                                  // one entry per feature, nothing else
+		CHECK(std::string(PlayerRuleText(in, "Alpha.fly")) == "Allowed");
+		CHECK(std::string(PlayerRuleText(in, "Alpha.build")) == "Turned off");
+		CHECK(std::string(PlayerRuleText(in, "Beta.fly")) == "Turned off");   // same id, another mod
+		CHECK(std::string(PlayerRuleText(in, "Alpha.*")) == "Turned off");    // no whole-mod row in this view
+		CHECK(std::string(PlayerRuleText(in, "Gone.x")) == "Turned off");     // a key the reply lacks
+
+		// The mods tab's filter and its tree work on this input as they do on a snapshot's mods.
+		CHECK(ModMatches(in.mods[0], "") && ModMatches(in.mods[0], "FLYING") && ModMatches(in.mods[0], "alpha"));
+		CHECK(!ModMatches(in.mods[0], "beta") && ModMatches(in.mods[1], "beta"));
+
+		const PlayerRulesInput empty = PlayerRulesInputOf(PlayerRules());
+		CHECK(empty.mods.empty() && empty.allowed.empty() && empty.message.empty());
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

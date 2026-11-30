@@ -74,6 +74,19 @@ namespace AdminView
 	std::vector<size_t> PlayerOrder(const AdminWire::Snapshot& s, const std::string& filter);
 	// Plugins the Versions tab lists: every catalog mod, then plugins that only have a minimum.
 	std::vector<std::string> MinPlugins(const AdminWire::Snapshot& s);
+	// What the read-only rules view draws from: the mods tab's own input (the mods and their features)
+	// and each feature's state for this player, keyed "Plugin.feature". Built from the player's own
+	// reply only: no snapshot, no rule keys, no other player.
+	struct PlayerRulesInput
+	{
+		std::string message;                  // the host message
+		std::vector<AdminWire::ModInfo> mods;
+		std::map<std::string, bool> allowed;  // "Plugin.feature" -> may this player use it
+	};
+	PlayerRulesInput PlayerRulesInputOf(const AdminWire::PlayerRules& r);
+	// "Allowed" or "Turned off" for one key; a key the reply did not carry reads "Turned off".
+	const char* PlayerRuleText(const PlayerRulesInput& in, const std::string& key);
+
 	// "1 mod", "2 mods": the noun takes an "s" unless the count is one.
 	std::string CountLabel(size_t count, const char* noun);
 }

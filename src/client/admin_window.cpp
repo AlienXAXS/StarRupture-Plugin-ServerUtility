@@ -71,6 +71,10 @@ namespace
 		AdminClient::Client* client = nullptr;
 		AdminClient::View view;
 		Snapshot eff;   // snapshot with the staged ops applied
+		// Set for a player who is not an admin: the mods tab drawn by the same code, each control
+		// replaced by plain state text. It reads only this player's own result, never a snapshot.
+		const AdminView::PlayerRulesInput* player = nullptr;
+		bool ReadOnly() const { return player != nullptr; }
 	};
 
 	void Message(Frame& f, const char* text) { f.ui->TextWrapped(text); }
@@ -211,6 +215,12 @@ namespace
 		ui->AlignTextToFramePadding();
 		ui->Text(Marked(changed, label).c_str());
 		ui->TableNextColumn();
+		if (f.ReadOnly())
+		{
+			ui->AlignTextToFramePadding();
+			ui->Text(AdminView::PlayerRuleText(*f.player, key));
+			return;
+		}
 		ui->PushIDStr(key.c_str());
 		DrawRuleCombo(f, key);
 		ui->PopID();
@@ -225,7 +235,8 @@ namespace
 		IModLoaderImGui* ui = f.ui;
 		const auto it = players.find(mod.plugin);
 		const int count = it == players.end() ? 0 : it->second;
-		const bool changed = AdminView::ModChanged(f.view.snapshot, f.eff, mod);
+		const bool readOnly = f.ReadOnly();
+		const bool changed = !readOnly && AdminView::ModChanged(f.view.snapshot, f.eff, mod);
 
 		std::string title = mod.plugin;
 		if (!mod.version.empty()) title += " " + mod.version;
@@ -233,20 +244,21 @@ namespace
 		if (!ui->CollapsingHeader(title.c_str())) return;
 
 		ui->PushIDStr(mod.plugin.c_str());
-		ui->TextDisabled("Default means no rule for that row.");
-		if (ui->BeginTable("##features", 3, kTableFlags))
+		if (!readOnly) ui->TextDisabled("Default means no rule for that row.");
+		if (ui->BeginTable("##features", readOnly ? 2 : 3, kTableFlags))
 		{
 			ui->TableSetupColumn("Feature", kColumnWidthStretch, 3.0f);
-			ui->TableSetupColumn("Rule", kColumnWidthStretch, 2.0f);
-			ui->TableSetupColumn("Players", kColumnWidthStretch, 1.0f);
+			ui->TableSetupColumn(readOnly ? "For you" : "Rule", kColumnWidthStretch, 2.0f);
+			if (!readOnly) ui->TableSetupColumn("Players", kColumnWidthStretch, 1.0f);
 			ui->TableHeadersRow();
-			DrawModRow(f, "Whole mod", mod.plugin + ".*", count,
-				AdminView::RuleChanged(f.view.snapshot, f.eff, mod.plugin + ".*"));
+			if (!readOnly)
+				DrawModRow(f, "Whole mod", mod.plugin + ".*", count,
+					AdminView::RuleChanged(f.view.snapshot, f.eff, mod.plugin + ".*"));
 			for (const Feature& feature : mod.features)
 			{
 				const std::string key = mod.plugin + "." + feature.id;
 				DrawModRow(f, feature.label.empty() ? feature.id.c_str() : feature.label.c_str(), key, count,
-					AdminView::RuleChanged(f.view.snapshot, f.eff, key));
+					!readOnly && AdminView::RuleChanged(f.view.snapshot, f.eff, key));
 			}
 			ui->EndTable();
 		}
@@ -280,20 +292,27 @@ namespace
 	void DrawModsTab(Frame& f)
 	{
 		IModLoaderImGui* ui = f.ui;
-		DrawModPolicy(f);
+		const bool readOnly = f.ReadOnly();
+		if (!readOnly) DrawModPolicy(f);
+		else if (!f.player->message.empty())
+		{
+			ui->Text("Message from the host");
+			ui->TextWrapped(f.player->message.c_str());
+		}
 		ui->Separator();
 		ui->SetNextItemWidth(-FLT_MIN);
 		ui->InputTextWithHint("##modfilter", "Filter mods and features", g_ui.modFilter, sizeof(g_ui.modFilter));
-		const std::map<std::string, int> players = AdminView::PlayersPerMod(f.eff);
+		const std::vector<ModInfo>& mods = readOnly ? f.player->mods : f.eff.mods;
+		const std::map<std::string, int> players = readOnly ? std::map<std::string, int>() : AdminView::PlayersPerMod(f.eff);
 		bool any = false;
-		for (const ModInfo& mod : f.eff.mods)
+		for (const ModInfo& mod : mods)
 		{
 			if (!AdminView::ModMatches(mod, g_ui.modFilter)) continue;
 			any = true;
 			DrawMod(f, mod, players);
 		}
-		if (!any) ui->TextDisabled(f.eff.mods.empty() ? "The server lists no mods." : "No mod matches the filter.");
-		DrawUnknownRules(f);
+		if (!any) ui->TextDisabled(mods.empty() ? "The server lists no mods." : "No mod matches the filter.");
+		if (!readOnly) DrawUnknownRules(f);
 	}
 
 	// A flag checkbox for one player: stages the full wanted flag state.
@@ -579,7 +598,15 @@ namespace
 			Message(f, "This server does not offer in-game admin.");
 			break;
 		case AdminClient::Status::NotAdmin:
+			// A server that does not answer the rules request leaves the plain line.
 			Message(f, "You are not an admin on this server.");
+			if (f.view.havePlayerRules)
+			{
+				const AdminView::PlayerRulesInput input = AdminView::PlayerRulesInputOf(f.view.playerRules);
+				f.player = &input;
+				DrawModsTab(f);
+				f.player = nullptr;
+			}
 			break;
 		case AdminClient::Status::UpdateClient:
 			Message(f, "Update the ServerUtility admin client: this server speaks a newer version.");
@@ -640,6 +667,14 @@ namespace AdminWindow
 		f.client = client;
 		client->GetView(f.view);
 		if (f.view.haveSnapshot) f.eff = AdminView::ApplyStaged(f.view.snapshot, f.view.staged);
+		DrawStatus(f);
+	}
+
+	void RenderForView(IModLoaderImGui* imgui, const AdminClient::View& view)
+	{
+		Frame f;
+		f.ui = imgui;
+		f.view = view;
 		DrawStatus(f);
 	}
 

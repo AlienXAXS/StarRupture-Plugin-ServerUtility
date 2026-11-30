@@ -353,6 +353,87 @@ int main()
 		CHECK(!Encode(ops, enc));
 	}
 
+	// A player's rules request and reply.
+	{
+		Message req; req.tag = Tag::PlayerRulesReq;
+		Message back = RoundTrip(req);
+		CHECK(back.tag == Tag::PlayerRulesReq);
+		std::string enc;
+		CHECK(Encode(req, enc) && enc == std::string("rules-req") + kUS + "1");
+		Message o;
+		CHECK(Decode(enc + kUS + "x", o) == Decoded::Garbage);            // takes no fields
+
+		// A short reply is one message: the host message in part 0, then the mods.
+		PlayerRules r;
+		r.message = "Cheats are off here";
+		r.mods.push_back({ "ModA", { { "god", "God mode", true }, { "fly", "Flying", false } } });
+		r.mods.push_back({ "ModB", { { "speed", "", true } } });
+		std::vector<std::string> msgs = EncodePlayerRules(r);
+		CHECK(msgs.size() == 3);                                           // part 0 + one per mod
+		for (size_t i = 0; i < msgs.size(); ++i)
+		{
+			CHECK(msgs[i].size() < kMaxMessage);
+			Message m;
+			CHECK(Decode(msgs[i], m) == Decoded::Ok && m.tag == Tag::PlayerRules);
+			CHECK(m.part == i && m.parts == msgs.size());
+		}
+		Message p0, p1, p2;
+		CHECK(Decode(msgs[0], p0) == Decoded::Ok && p0.text == "Cheats are off here" && p0.rulesMod.features.empty());
+		CHECK(Decode(msgs[1], p1) == Decoded::Ok && p1.text.empty() && p1.rulesMod.plugin == "ModA" && !p1.cont);
+		CHECK(p1.rulesMod.features.size() == 2 && p1.rulesMod.features[0].id == "god" && p1.rulesMod.features[0].label == "God mode"
+			&& p1.rulesMod.features[0].allowed && !p1.rulesMod.features[1].allowed);
+		CHECK(Decode(msgs[2], p2) == Decoded::Ok && p2.rulesMod.plugin == "ModB" && p2.rulesMod.features.size() == 1 && p2.rulesMod.features[0].allowed);
+
+		// No mods and no message: still one message, so the client can tell "nothing to show" from "no answer".
+		msgs = EncodePlayerRules(PlayerRules());
+		CHECK(msgs.size() == 1);
+		CHECK(Decode(msgs[0], p0) == Decoded::Ok && p0.part == 0 && p0.parts == 1 && p0.text.empty());
+
+		// A mod with more features than fit one message is paged with cont set on the later pages.
+		PlayerRules big;
+		big.message = "x";
+		PlayerRulesMod mod;
+		mod.plugin = "Big";
+		for (int i = 0; i < 60; ++i)
+			mod.features.push_back({ "feature-number-" + std::to_string(i), "A feature with a longish label " + std::to_string(i), (i % 2) == 0 });
+		big.mods.push_back(mod);
+		msgs = EncodePlayerRules(big);
+		CHECK(msgs.size() > 2);
+		size_t seen = 0;
+		for (size_t i = 0; i < msgs.size(); ++i)
+		{
+			CHECK(msgs[i].size() < kMaxMessage);
+			Message m;
+			CHECK(Decode(msgs[i], m) == Decoded::Ok && m.part == i && m.parts == msgs.size());
+			if (i == 0) continue;
+			CHECK(m.rulesMod.plugin == "Big" && m.cont == (i > 1));
+			for (const PlayerFeature& f : m.rulesMod.features)
+			{
+				CHECK(f.id == "feature-number-" + std::to_string(seen) && f.allowed == ((seen % 2) == 0));
+				++seen;
+			}
+		}
+		CHECK(seen == 60);
+
+		// Bad replies are garbage.
+		const std::string head = std::string("rules-own") + kUS + "1" + kUS;
+		const std::string ok = head + "0" + kUS + "1" + kUS + "" + kUS + "" + kUS + "0";
+		CHECK(Decode(ok, o) == Decoded::Ok);
+		CHECK(Decode(head + "1" + kUS + "1" + kUS + "" + kUS + "" + kUS + "0", o) == Decoded::Garbage);        // part >= parts
+		CHECK(Decode(head + "0" + kUS + "0" + kUS + "" + kUS + "" + kUS + "0", o) == Decoded::Garbage);        // no parts
+		CHECK(Decode(head + "0" + kUS + "257" + kUS + "" + kUS + "" + kUS + "0", o) == Decoded::Garbage);      // over kMaxPlayerRulesParts
+		CHECK(Decode(ok + kUS + "id" + kUS + "label", o) == Decoded::Garbage);                                 // a cut feature
+		CHECK(Decode(head + "1" + kUS + "2" + kUS + "" + kUS + "" + kUS + "0" + kUS + "id" + kUS + "l" + kUS + "1", o) == Decoded::Garbage);   // features without a plugin
+		CHECK(Decode(head + "1" + kUS + "2" + kUS + "" + kUS + "ModA" + kUS + "0" + kUS + "id" + kUS + "l" + kUS + "2", o) == Decoded::Garbage); // bad state
+		CHECK(Decode(head + "1" + kUS + "2" + kUS + "" + kUS + "ModA" + kUS + "0" + kUS + "id" + kUS + "l" + kUS + "1", o) == Decoded::Ok);
+
+		// A reply names no rule key, minimum version or player: the strings hold only ids, labels and states.
+		PlayerRules secret;
+		secret.mods.push_back({ "ModA", { { "god", "God mode", false } } });
+		for (const std::string& s : EncodePlayerRules(secret))
+			CHECK(s.find("min") == std::string::npos && s.find("player") == std::string::npos && s.find("ModA.god") == std::string::npos);
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

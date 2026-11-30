@@ -75,6 +75,8 @@ namespace AdminClient
 		bool lastResultIsError = false;      // error or "Changed elsewhere"
 		bool applyPending = false;           // a batch was sent and its result is awaited
 		bool pairPending = false;            // a pair message was sent and its answer is awaited
+		bool havePlayerRules = false;        // the server answered this player's rules request (NotAdmin only)
+		AdminWire::PlayerRules playerRules;  // this player's own result per feature, plus the host message
 	};
 
 	class Client
@@ -112,6 +114,8 @@ namespace AdminClient
 		void HandleSnapshotPart(const AdminWire::Message& m, size_t bytes);
 		void AbortSnapshot();
 		void HandleResult(const AdminWire::Message& m);
+		void RequestPlayerRules();
+		void HandlePlayerRules(const AdminWire::Message& m);
 		void ResetSession();
 		bool EncodeBatch(const std::vector<AdminWire::Op>& ops, uint32_t reqId, uint32_t base, std::string& out) const;
 		bool SaveSecret(const std::string& serverId, const std::string& address, const std::string& secretHex);
@@ -157,6 +161,15 @@ namespace AdminClient
 		AdminWire::Snapshot building_;
 		bool haveSnapshot_ = false;
 		AdminWire::Snapshot snapshot_;
+
+		// A connection the server told "none" or "paired" asks once for its own rules. A server without
+		// the request never answers: nothing waits on it and nothing is sent again.
+		bool rulesRequested_ = false;
+		bool rulesAssembling_ = false;
+		uint32_t rulesNext_ = 0, rulesParts_ = 0;      // the next expected part index and the total
+		AdminWire::PlayerRules rulesBuilding_;
+		bool havePlayerRules_ = false;
+		AdminWire::PlayerRules playerRules_;
 
 		std::vector<AdminWire::Op> staged_;
 		uint32_t stagedBase_ = 0;                      // revision the staged ops were made on
