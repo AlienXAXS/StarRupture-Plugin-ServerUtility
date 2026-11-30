@@ -307,7 +307,9 @@ std::vector<std::string> EncodePlayerRules(const PlayerRules& r)
 {
 	// The index and total are patched in once the page count is known; the placeholders are as
 	// wide as the longest value so the patch never makes a message longer.
-	const std::string pad(3, '0');
+	constexpr size_t kPartDigits = 3;
+	static_assert(kMaxPlayerRulesParts < 1000, "the index and total are patched into kPartDigits digits");
+	const std::string pad(kPartDigits, '0');
 	std::vector<std::string> out;
 	out.push_back(Join(Fields{ NameOf(Tag::PlayerRules), Num(kProtocol), pad, pad, CleanText(r.message, kMaxMessageText), "", "0" }));
 	for (const PlayerRulesMod& mod : r.mods)
@@ -316,7 +318,13 @@ std::vector<std::string> EncodePlayerRules(const PlayerRules& r)
 		std::vector<Fields> items;
 		for (const PlayerFeature& f : mod.features)
 			items.push_back({ CleanText(f.id, kMaxName), CleanText(f.label, kMaxLabel), f.allowed ? "1" : "0" });
+		const size_t before = out.size();
 		Pack(out, Fields{ NameOf(Tag::PlayerRules), Num(kProtocol), pad, pad, "", CleanText(mod.plugin, kMaxName), "0" }, 6, items, false);
+		if (out.size() > kMaxPlayerRulesParts)
+		{
+			out.resize(before);   // a client drops a longer reply: stop at the last whole mod
+			break;
+		}
 	}
 	for (size_t i = 0; i < out.size(); ++i)
 	{

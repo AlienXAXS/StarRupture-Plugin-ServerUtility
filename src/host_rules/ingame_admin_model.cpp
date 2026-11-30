@@ -8,7 +8,10 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
+#include <set>
 #include <sstream>
 
 namespace InGameAdminModel
@@ -21,6 +24,92 @@ namespace InGameAdminModel
 		{
 			return id.empty() || std::any_of(id.begin(), id.end(), [](unsigned char c) { return std::isspace(c) != 0; });
 		}
+
+		// A change that can alter what a player's own rules reply holds.
+		bool TouchesPlayerRules(const std::string& sections)
+		{
+			return sections.find("rules") != std::string::npos || sections.find("players") != std::string::npos ||
+			       sections.find("mods") != std::string::npos || sections.find(AdminWire::kSectionAll) != std::string::npos;
+		}
+
+		size_t HashOf(const std::vector<std::string>& messages)
+		{
+			size_t h = messages.size();
+			for (const std::string& s : messages)
+				h = h * 1099511628211ULL ^ std::hash<std::string>()(s);
+			return h;
+		}
+	}
+
+	std::vector<ModGroup> GroupByMod(const std::vector<KnownFeatures::Entry>& catalog)
+	{
+		std::vector<ModGroup> groups;
+		std::map<std::string, size_t> at;   // lower-cased plugin -> index in groups
+		for (const KnownFeatures::Entry& e : catalog)
+		{
+			const auto it = at.find(Lower(e.plugin));
+			if (it == at.end())
+			{
+				at[Lower(e.plugin)] = groups.size();
+				groups.push_back({ e.plugin, { e } });
+			}
+			else
+				groups[it->second].rows.push_back(e);
+		}
+		return groups;
+	}
+
+	std::string FeatureLabel(const KnownFeatures::Entry& e)
+	{
+		return e.title.empty() ? e.id : e.title;
+	}
+
+	AdminWire::PlayerRules PlayerRulesFor(const RulesModel::Model& model, const RulesModel::PlayerFlags& flags,
+	                                      const std::vector<KnownFeatures::Entry>& catalog,
+	                                      const std::vector<KnownFeatures::Report>& ownReport)
+	{
+		AdminWire::PlayerRules out;
+		out.message = model.message;
+
+		// The features this player's loader reported, in the catalog's order; a reported one the
+		// catalog lacks follows in report order.
+		std::set<std::string> reported;   // lower-cased "plugin.id"
+		for (const KnownFeatures::Report& r : ownReport)
+			reported.insert(Lower(r.plugin) + "." + Lower(r.id));
+		std::vector<KnownFeatures::Entry> own;
+		std::set<std::string> listed;
+		for (const KnownFeatures::Entry& e : catalog)
+		{
+			const std::string key = Lower(e.plugin) + "." + Lower(e.id);
+			if (reported.count(key) && listed.insert(key).second)
+				own.push_back(e);
+		}
+		for (const KnownFeatures::Report& r : ownReport)
+			if (listed.insert(Lower(r.plugin) + "." + Lower(r.id)).second)
+			{
+				KnownFeatures::Entry e;
+				e.plugin = r.plugin;
+				e.id     = r.id;
+				e.title  = r.title;
+				own.push_back(e);
+			}
+
+		const std::vector<ModGroup> groups = GroupByMod(own);
+		std::vector<std::pair<std::string, std::string>> features;   // every group's rows, in group order
+		for (const ModGroup& g : groups)
+			for (const KnownFeatures::Entry& e : g.rows)
+				features.emplace_back(e.plugin, e.id);
+		const std::vector<RulesModel::FeatureState> states = RulesModel::PlayerFeatureStates(model, flags, features);
+		size_t next = 0;
+		for (const ModGroup& g : groups)
+		{
+			AdminWire::PlayerRulesMod mod;
+			mod.plugin = g.plugin;
+			for (const KnownFeatures::Entry& e : g.rows)
+				mod.features.push_back({ e.id, FeatureLabel(e), states[next++].allowed });
+			out.mods.push_back(mod);
+		}
+		return out;
 	}
 
 	Server::Server(Env env) : env_(std::move(env))
@@ -265,9 +354,13 @@ namespace InGameAdminModel
 		std::vector<std::pair<ConnId, std::string>> proven;
 		{
 			std::lock_guard<std::mutex> lk(mutex_);
-			for (const auto& kv : conns_)
+			for (auto& kv : conns_)
+			{
 				if (kv.second.proven)
 					proven.emplace_back(kv.first, kv.second.id);
+				if (kv.second.silent && kv.second.askedRules && TouchesPlayerRules(sections))
+					kv.second.rulesDirty = true;
+			}
 		}
 		AdminWire::Message m;
 		m.tag = AdminWire::Tag::Changed;
@@ -321,6 +414,7 @@ namespace InGameAdminModel
 				SetProvenLocked(c, false);
 				c.challenged = false;
 				c.nonce.clear();
+				c.rulesDirty = c.askedRules;   // what was answered was for the old ID
 			}
 			if (c.proven && !eligible)
 				SetProvenLocked(c, false);
@@ -360,14 +454,26 @@ namespace InGameAdminModel
 			// the rate limiter above has already taken its token.
 			if (c.silent)
 			{
+				if (c.askedRules)
+					return out;   // answered once; a change is pushed (TakeRulesPushes), a repeat is dropped
+				c.askedRules = true;
+				c.rulesDirty = false;
 				lk.unlock();
-				return PlayerRulesMessages(conn, playerId);
+				size_t hash = 0;
+				std::vector<std::string> reply = PlayerRulesMessages(conn, playerId, hash);
+				std::lock_guard<std::mutex> again(mutex_);
+				const auto it = conns_.find(conn);
+				if (it != conns_.end())
+					it->second.rulesHash = hash;
+				return reply;
 			}
 
 			if (m.tag == Tag::Hello)
 			{
 				SetProvenLocked(c, false);
 				c.nonce.clear();
+				c.askedRules = c.rulesDirty = false;
+				c.rulesHash = 0;
 				if (!eligible)
 				{
 					c.silent = true;
@@ -537,11 +643,52 @@ namespace InGameAdminModel
 		return RunOps(conn, playerId, who, m);
 	}
 
-	std::vector<std::string> Server::PlayerRulesMessages(ConnId conn, const std::string& playerId) const
+	std::vector<std::string> Server::PlayerRulesMessages(ConnId conn, const std::string& playerId, size_t& hash) const
 	{
+		hash = 0;
 		if (!env_.playerRules)
 			return {};
-		return AdminWire::EncodePlayerRules(env_.playerRules(conn, playerId));
+		std::vector<std::string> out = AdminWire::EncodePlayerRules(env_.playerRules(conn, playerId));
+		hash = HashOf(out);
+		return out;
+	}
+
+	void Server::NoteRulesChanged(ConnId conn)
+	{
+		std::lock_guard<std::mutex> lk(mutex_);
+		for (auto& kv : conns_)
+			if (kv.second.silent && kv.second.askedRules && (conn == 0 || kv.first == conn))
+				kv.second.rulesDirty = true;
+	}
+
+	std::vector<Out> Server::TakeRulesPushes()
+	{
+		std::vector<std::pair<ConnId, std::string>> due;
+		{
+			std::lock_guard<std::mutex> lk(mutex_);
+			for (auto& kv : conns_)
+				if (kv.second.silent && kv.second.askedRules && kv.second.rulesDirty)
+				{
+					kv.second.rulesDirty = false;
+					due.emplace_back(kv.first, kv.second.id);
+				}
+		}
+		std::vector<Out> out;
+		for (const auto& d : due)
+		{
+			size_t hash = 0;
+			const std::vector<std::string> messages = PlayerRulesMessages(d.first, d.second, hash);
+			{
+				std::lock_guard<std::mutex> lk(mutex_);
+				const auto it = conns_.find(d.first);
+				if (it == conns_.end() || !it->second.silent || !it->second.askedRules || it->second.rulesHash == hash)
+					continue;
+				it->second.rulesHash = hash;
+			}
+			for (const std::string& m : messages)
+				out.push_back({ d.first, m });
+		}
+		return out;
 	}
 
 	std::vector<std::string> Server::WithSnapshot(std::vector<std::string> out) const
@@ -702,6 +849,7 @@ namespace InGameAdminModel
 			                  (!c.proven && std::binary_search(gainedProof.begin(), gainedProof.end(), c.id));
 			if (!want) continue;
 			c.silent = false;
+			c.askedRules = c.rulesDirty = false;
 			std::string challenge;
 			if (MakeChallengeLocked(c, challenge))
 				out.push_back({ kv.first, challenge });
@@ -731,6 +879,7 @@ namespace InGameAdminModel
 			Conn& c = kv.second;
 			if (c.id != playerId || !c.silent) continue;
 			c.silent = false;
+			c.askedRules = c.rulesDirty = false;
 			std::string challenge;
 			if (MakeChallengeLocked(c, challenge))
 				out.push_back({ kv.first, challenge });

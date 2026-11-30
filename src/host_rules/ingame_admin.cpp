@@ -159,29 +159,15 @@ namespace InGameAdmin
 			snap.stackAvailable = OpStackGame::Available();
 #endif
 
-			std::map<std::string, size_t> modIndex;   // plugin -> index in snap.mods
-			std::vector<std::vector<KnownFeatures::Entry>> modRows;   // the same order
-			for (const KnownFeatures::Entry& e : KnownFeatures::Snapshot())
+			for (const InGameAdminModel::ModGroup& g : InGameAdminModel::GroupByMod(KnownFeatures::Snapshot()))
 			{
-				const auto it = modIndex.find(e.plugin);
-				size_t at;
-				if (it == modIndex.end())
-				{
-					at = snap.mods.size();
-					modIndex[e.plugin] = at;
-					AdminWire::ModInfo info;
-					info.plugin = e.plugin;
-					snap.mods.push_back(info);
-					modRows.emplace_back();
-				}
-				else
-					at = it->second;
-				AdminWire::ModInfo& info = snap.mods[at];
-				modRows[at].push_back(e);
-				info.features.push_back({ e.id, e.title.empty() ? e.id : e.title });
+				AdminWire::ModInfo info;
+				info.plugin = g.plugin;
+				for (const KnownFeatures::Entry& e : g.rows)
+					info.features.push_back({ e.id, InGameAdminModel::FeatureLabel(e) });
+				info.version = KnownFeatures::ModVersion(g.rows);
+				snap.mods.push_back(info);
 			}
-			for (size_t i = 0; i < snap.mods.size(); ++i)
-				snap.mods[i].version = KnownFeatures::ModVersion(modRows[i]);
 
 			std::set<std::string> online;
 			SDK::APlayerController* controllers[kMaxControllers] = {};
@@ -242,25 +228,19 @@ namespace InGameAdmin
 			}
 			SDK::APlayerController* pc = ref.Get();
 			const RulesModel::Model model = HostRules::Get();
-			out.message = model.message;
 			if (!pc)
-				return out;
-			const RulesModel::PlayerFlags flags = HostRules::FlagsOf(pc, playerId);
-			std::vector<KnownFeatures::Entry> catalog = KnownFeatures::Snapshot();
-			std::vector<std::pair<std::string, std::string>> features;
-			for (const KnownFeatures::Entry& e : catalog)
-				features.emplace_back(e.plugin, e.id);
-			const std::vector<RulesModel::FeatureState> states = RulesModel::PlayerFeatureStates(model, flags, features);
-			for (size_t i = 0; i < states.size(); ++i)
 			{
-				if (out.mods.empty() || out.mods.back().plugin != catalog[i].plugin)
-				{
-					out.mods.emplace_back();
-					out.mods.back().plugin = catalog[i].plugin;
-				}
-				out.mods.back().features.push_back({ catalog[i].id, catalog[i].title.empty() ? catalog[i].id : catalog[i].title, states[i].allowed });
+				out.message = model.message;
+				return out;
 			}
-			return out;
+			// The ID as the server reads it now: a push can follow a late-readable ID.
+			const std::string id = PlayerIds::OfController(pc);
+			const std::string& who = id.empty() ? playerId : id;
+			std::vector<KnownFeatures::Report> own;
+			std::string text;
+			if (HostRules::ClientFeatures(who, text) == HostRules::FeaturesState::Ok)
+				own = KnownFeatures::ParseReportText(text, std::string());
+			return InGameAdminModel::PlayerRulesFor(model, HostRules::FlagsOf(pc, who), KnownFeatures::Snapshot(), own);
 		}
 
 		InGameAdminModel::OpsOutcome RunOps(const std::string& id, const std::string& name,
@@ -449,6 +429,28 @@ namespace InGameAdmin
 	{
 		if (g_catalogGate.Due(nowMs))
 			AdminOps::NoteCatalogChanged();
+		// A player who asked for their rules is sent the new reply when it changed, at most one per tick.
+		if (const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr())
+			for (const InGameAdminModel::Out& out : model->TakeRulesPushes())
+				SendToConnection(out.conn, out.data);
+	}
+
+	void NoteRulesChanged(void* playerController)
+	{
+		const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
+		if (!model || !playerController) return;
+		const ObjectRef<SDK::APlayerController> ref(static_cast<SDK::APlayerController*>(playerController));
+		ConnId conn = 0;
+		{
+			std::lock_guard<std::mutex> lk(g_mutex);
+			for (const Connection& c : g_conns)
+				if (c.ref == ref)
+				{
+					conn = c.id;
+					break;
+				}
+		}
+		if (conn) model->NoteRulesChanged(conn);
 	}
 
 	void Shutdown()

@@ -215,6 +215,7 @@ namespace
 	void ApplyRules(void* playerController, const std::string& id, bool force)
 	{
 		ApplyRulesNow(playerController, id, force);
+		InGameAdmin::NoteRulesChanged(playerController);
 #ifdef MODLOADER_SERVER_BUILD
 		CheatLedgerGame::ReconcilePlayer(id);
 #endif

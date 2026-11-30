@@ -411,14 +411,16 @@ namespace RulesModel
 		// "Plugin.*"), empty when the built-in default row or the default did.
 		struct Resolved { Decision decision; std::string by; };
 
-		Resolved ResolveBy(const Model& m, const PlayerFlags& f, const std::string& plugin, const std::string& id)
+		// The rows the player's text holds, read the way the loader reads them: the exact row, then
+		// Plugin.*, then the default. A remote player is meant (default rows apply, except for an admin).
+		// eff is m with the player's flags applied (m itself when the player has none); defaults, when
+		// given, is ActiveDefaultRows(eff), so a caller that resolves many features builds both once.
+		Resolved ResolveIn(const Model& m, const Model& eff, const std::vector<DefaultRow>* defaults,
+			const PlayerFlags& f, const std::string& plugin, const std::string& id)
 		{
 			static const char* const kRuleDeny   = "Turned off by this server's rules. Ask the server's admin.";
 			static const char* const kAdminsOnly = "Only this server's admins can use this.";
 			if (f.exemptRules) return { { true, "ExemptRules" }, "" };
-			// The rows the player's text holds, read the way the loader reads them: the exact row, then
-			// Plugin.*, then the default. A remote player is meant (default rows apply, except for an admin).
-			const Model eff = NeedsOwnRules(f) ? PlayerModel(m, f) : m;
 			const auto row = [&](const std::string& rid) -> const Rule*
 			{
 				if (IsOwnMod(plugin)) return nullptr;   // RulesText leaves the host's rows for this mod out
@@ -430,14 +432,23 @@ namespace RulesModel
 				return { { !r->deny, !r->deny ? "allowed by a rule" : r->adminsOnly ? kAdminsOnly : kRuleDeny }, r->plugin + "." + r->id };
 			if (!f.admin && !IsOwnMod(plugin))
 			{
-				const std::vector<DefaultRow> defaults = ActiveDefaultRows(eff);
-				if (std::any_of(defaults.begin(), defaults.end(),
+				std::vector<DefaultRow> built;
+				if (!defaults) built = ActiveDefaultRows(eff);
+				const std::vector<DefaultRow>& rows = defaults ? *defaults : built;
+				if (std::any_of(rows.begin(), rows.end(),
 					[&](const DefaultRow& d) { return SamePlugin(d.plugin, plugin) && id == d.id; }))
 					return { { false, kAdminsOnly }, "" };
 			}
 			if (const Rule* r = row("*"))
 				return { { !r->deny, !r->deny ? "allowed for the whole mod" : r->adminsOnly ? kAdminsOnly : kRuleDeny }, r->plugin + ".*" };
 			return { { !m.defaultDeny, m.defaultDeny ? kRuleDeny : "allowed by the default" }, "" };
+		}
+
+		Resolved ResolveBy(const Model& m, const PlayerFlags& f, const std::string& plugin, const std::string& id)
+		{
+			if (f.exemptRules) return { { true, "ExemptRules" }, "" };
+			if (!NeedsOwnRules(f)) return ResolveIn(m, m, nullptr, f, plugin, id);
+			return ResolveIn(m, PlayerModel(m, f), nullptr, f, plugin, id);
 		}
 	}
 
@@ -451,8 +462,21 @@ namespace RulesModel
 	{
 		std::vector<FeatureState> out;
 		out.reserve(features.size());
+		// The player's model and its default rows are built once for every feature.
+		Model own;
+		const Model* eff = &m;
+		std::vector<DefaultRow> defaults;
+		if (!f.exemptRules)
+		{
+			if (NeedsOwnRules(f))
+			{
+				own = PlayerModel(m, f);
+				eff = &own;
+			}
+			defaults = ActiveDefaultRows(*eff);
+		}
 		for (const auto& feature : features)
-			out.push_back({ feature.first, feature.second, Resolve(m, f, feature.first, feature.second).allowed });
+			out.push_back({ feature.first, feature.second, ResolveIn(m, *eff, &defaults, f, feature.first, feature.second).decision.allowed });
 		return out;
 	}
 

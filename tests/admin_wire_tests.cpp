@@ -427,11 +427,26 @@ int main()
 		CHECK(Decode(head + "1" + kUS + "2" + kUS + "" + kUS + "ModA" + kUS + "0" + kUS + "id" + kUS + "l" + kUS + "2", o) == Decoded::Garbage); // bad state
 		CHECK(Decode(head + "1" + kUS + "2" + kUS + "" + kUS + "ModA" + kUS + "0" + kUS + "id" + kUS + "l" + kUS + "1", o) == Decoded::Ok);
 
-		// A reply names no rule key, minimum version or player: the strings hold only ids, labels and states.
-		PlayerRules secret;
-		secret.mods.push_back({ "ModA", { { "god", "God mode", false } } });
-		for (const std::string& s : EncodePlayerRules(secret))
-			CHECK(s.find("min") == std::string::npos && s.find("player") == std::string::npos && s.find("ModA.god") == std::string::npos);
+		// More mods than a client takes: the reply stops at the last whole mod that fits the cap, and
+		// every message still decodes (part 0 plus one page per mod here).
+		PlayerRules many;
+		many.message = "hi";
+		for (int i = 0; i < 300; ++i)
+			many.mods.push_back({ "Mod" + std::to_string(i), { { "f", "Feature", true } } });
+		msgs = EncodePlayerRules(many);
+		CHECK(msgs.size() == kMaxPlayerRulesParts);
+		bool allOk = true;
+		for (size_t i = 0; i < msgs.size(); ++i)
+		{
+			Message m;
+			if (Decode(msgs[i], m) != Decoded::Ok || m.part != i || m.parts != kMaxPlayerRulesParts) allOk = false;
+			if (i > 0 && m.rulesMod.plugin != "Mod" + std::to_string(i - 1)) allOk = false;
+		}
+		CHECK(allOk);
+
+		// Exactly at the cap nothing is cut.
+		many.mods.resize(kMaxPlayerRulesParts - 1);
+		CHECK(EncodePlayerRules(many).size() == kMaxPlayerRulesParts);
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);

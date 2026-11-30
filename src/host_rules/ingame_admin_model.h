@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "../admin_wire/admin_wire.h"
+#include "known_features.h"
+#include "rules_model.h"
 
 // The server half of the in-game admin tool, apart from the game: the handshake
 // (hello, challenge, prove, welcome), admin pairing (codes, secrets, limits) and
@@ -69,6 +71,29 @@ namespace InGameAdminModel
 		std::function<AdminWire::PlayerRules(ConnId conn, const std::string& playerId)> playerRules;
 	};
 
+	// ---- what the player rules reply is made from (no game types: unit tested) ----
+
+	// The catalog rows of one mod. A mod is one group whatever the case of its name (the catalog is
+	// ordered by lower-cased plugin.id, so "Mod" and "MOD" can interleave): the first spelling seen
+	// names it, and the groups follow the order each mod first appears.
+	struct ModGroup
+	{
+		std::string                        plugin;
+		std::vector<KnownFeatures::Entry>  rows;
+	};
+	std::vector<ModGroup> GroupByMod(const std::vector<KnownFeatures::Entry>& catalog);
+
+	// What a feature is called on the wire: its title, or its id when no report carried one.
+	std::string FeatureLabel(const KnownFeatures::Entry& e);
+
+	// One player's own rules reply: the host message, then each feature of the mods in the player's own
+	// loader report (ownReport) with whether this player may use it. A label and the order come from
+	// the catalog; a reported feature the catalog no longer holds follows, labelled by its report.
+	// Mods only other players reported are never listed. An empty report gives the message alone.
+	AdminWire::PlayerRules PlayerRulesFor(const RulesModel::Model& model, const RulesModel::PlayerFlags& flags,
+	                                      const std::vector<KnownFeatures::Entry>& catalog,
+	                                      const std::vector<KnownFeatures::Report>& ownReport);
+
 	// A message for one connection.
 	struct Out
 	{
@@ -127,7 +152,15 @@ namespace InGameAdminModel
 
 		// A change was made (from any front end): the `changed` message for every
 		// connection that is proven and whose ID still has the Admin flag.
-		std::vector<Out> OnChanged(const std::string& sections, uint32_t revision);
+		// A change was made, so OnChanged also marks every connection that asked for its rules
+		// (rules, players or mods sections). NoteRulesChanged marks them for a change that does not come
+		// through OnChanged: the whole set (conn 0) or one connection whose own flags or report changed.
+		// Any thread. Nothing is sent until TakeRulesPushes.
+		void NoteRulesChanged(ConnId conn = 0);
+
+		// Game thread, every tick: a fresh player rules reply for each marked connection (at most one
+		// per connection per tick), unless it equals the last one that connection was sent.
+		std::vector<Out> TakeRulesPushes();
 
 	private:
 		struct Conn
@@ -143,6 +176,10 @@ namespace InGameAdminModel
 			double      tokens     = kOpsBurst;   // rate limit for every message
 			double      tokenTime  = 0;
 			bool        limitLogged = false;
+			// A silent connection's rules reply: it is answered once, then pushed when it changes.
+			bool        askedRules  = false;
+			bool        rulesDirty  = false;   // something changed since the last reply or push
+			size_t      rulesHash   = 0;       // of the last reply or push, so an equal one is not sent again
 		};
 		struct Code
 		{
@@ -156,8 +193,8 @@ namespace InGameAdminModel
 		bool RandomHex(size_t bytes, std::string& out);
 		bool MakeChallengeLocked(Conn& c, std::string& message);
 		std::string Welcome(const char* role, uint32_t revision) const;
-		// The reply to a player's rules request, outside the model lock.
-		std::vector<std::string> PlayerRulesMessages(ConnId conn, const std::string& playerId) const;
+		// The reply to a player's rules request, outside the model lock. hash: of the messages.
+		std::vector<std::string> PlayerRulesMessages(ConnId conn, const std::string& playerId, size_t& hash) const;
 		// snap-begin ... snap-end for a proven connection.
 		std::vector<std::string> SnapshotMessages(const std::string& sections) const;
 		std::vector<std::string> WithSnapshot(std::vector<std::string> out) const;

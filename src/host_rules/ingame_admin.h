@@ -36,6 +36,10 @@ namespace InGameAdmin
 	// to the admins at one per second.
 	void Tick(uint64_t nowMs);
 
+	// Game thread: this player's own rules or flags were just applied (or their loader's report
+	// arrived). A connection that asked for its rules is sent a fresh reply on the next Tick if it differs.
+	void NoteRulesChanged(void* playerController);
+
 	// A player leaves: forget their connection.
 	void PlayerLeft(void* playerController);
 
