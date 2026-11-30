@@ -1501,6 +1501,20 @@ static void PlayerRulesTests()
 			CHECK(r.mods.size() == 1 && r.mods[0].features.size() == 2);
 			CHECK(r.mods[0].features[0].id == "Fly" && r.mods[0].features[1].id == "fly");
 			CHECK(!r.mods[0].features[1].allowed);
+			CHECK(r.mods[0].features[0].allowed);
+			CHECK(r.mods[0].features[0].label == "Flying" && r.mods[0].features[1].label == "Flying");
+		}
+
+		// Catalog order first (a repeated report listed once), then unknown reports in report order.
+		{
+			RulesModel::Model fm;
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(fm, RulesModel::PlayerFlags(),
+				{ entry("Mod", "b", "Bee"), entry("Mod", "a", "Ay") },
+				{ report("Mod", "a"), report("Mod", "x"), report("Mod", "B"), report("Mod", "a"), report("Mod", "y") });
+			CHECK(r.mods.size() == 1 && r.mods[0].features.size() == 4);
+			CHECK(r.mods[0].features[0].id == "B" && r.mods[0].features[0].label == "Bee");
+			CHECK(r.mods[0].features[1].id == "a" && r.mods[0].features[1].label == "Ay");
+			CHECK(r.mods[0].features[2].id == "x" && r.mods[0].features[3].id == "y");
 		}
 
 		// The player's own Sections allowance reaches the result through the same flags the server reads.

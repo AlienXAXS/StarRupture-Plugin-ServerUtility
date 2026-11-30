@@ -1168,8 +1168,8 @@ int main()
 		later.mods.push_back({ "ModC", { { "c", "C", false } } });
 		for (const std::string& page : EncodePlayerRules(later)) r.FeedRaw(page);
 		const PlayerRules shown = r.View().playerRules;
-		CHECK(r.Sent().empty() && shown.message == "newer" && shown.mods.size() == 1);
-		CHECK(shown.mods[0].plugin == "ModC" && shown.mods[0].features.size() == 1
+		CHECK(r.Sent().empty() && shown.message == "newer");
+		CHECK(shown.mods.size() == 1 && shown.mods[0].plugin == "ModC" && shown.mods[0].features.size() == 1
 		      && !shown.mods[0].features[0].allowed);
 	}
 

@@ -74,8 +74,9 @@ namespace InGameAdminModel
 		// The features this player's loader reported, in the catalog's order; a reported one the
 		// catalog lacks follows in report order. What is resolved is the plugin and id as the
 		// player's loader reported them (that is what it enforces on); the catalog gives only the label.
-		// A report is one row per exact plugin and id, as enforcement matches them; the catalog is
-		// matched without case, for the label only.
+		// A report is one row per exact plugin and id, which keeps the long-standing grouping of
+		// "Mod" and "MOD" as two groups (enforcement itself matches the plugin without case and the
+		// id exactly); the catalog is matched without case, for the label only.
 		const auto exactKey = [](const KnownFeatures::Report& r) { return r.plugin + '\n' + r.id; };
 		std::vector<KnownFeatures::Entry> own;
 		std::set<std::string> listed;
@@ -87,12 +88,17 @@ namespace InGameAdminModel
 			e.title  = catalogTitle.empty() ? r.title : catalogTitle;
 			own.push_back(e);
 		};
+		std::map<std::string, std::vector<const KnownFeatures::Report*>> byKey;   // lower-cased key -> reports, in report order
+		for (const KnownFeatures::Report& r : ownReport)
+			byKey[Lower(r.plugin) + "." + Lower(r.id)].push_back(&r);
 		for (const KnownFeatures::Entry& e : catalog)
 		{
-			const std::string key = Lower(e.plugin) + "." + Lower(e.id);
-			for (const KnownFeatures::Report& r : ownReport)
-				if (Lower(r.plugin) + "." + Lower(r.id) == key && listed.insert(exactKey(r)).second)
-					add(r, e.title);
+			const auto it = byKey.find(Lower(e.plugin) + "." + Lower(e.id));
+			if (it == byKey.end())
+				continue;
+			for (const KnownFeatures::Report* r : it->second)
+				if (listed.insert(exactKey(*r)).second)
+					add(*r, e.title);
 		}
 		for (const KnownFeatures::Report& r : ownReport)
 			if (listed.insert(exactKey(r)).second)
@@ -486,7 +492,7 @@ namespace InGameAdminModel
 				c.rulesHash = 0;
 				if (!eligible)
 				{
-					c.silent = true;
+					GoSilentLocked(c);
 					out.push_back(Welcome(kRoleNone, 0));
 					return out;
 				}
