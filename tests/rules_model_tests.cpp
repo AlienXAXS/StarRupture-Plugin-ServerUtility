@@ -1055,6 +1055,11 @@ static void ProofHoldTests()
 		CHECK(!DefaultRowAdminsOnly(closed, "BetterCheats") && DefaultRowAdminsOnly(none, "BetterCheats"));
 		CHECK(!DefaultRowAdminsOnly(hostDeny, "bettercheats") && DefaultRowAdminsOnly(hostDeny, "Best Builder"));
 		CHECK(DefaultRowAdminsOnly(adminsRow, "BetterCheats"));
+		// The list names the rule that decides a default row: the whole-mod deny, not "(default)".
+		CHECK(DefaultRowDecision(none, "BetterCheats") == "admins (default)");
+		CHECK(DefaultRowDecision(hostDeny, "bettercheats") == "deny (BetterCheats.*)");
+		CHECK(DefaultRowDecision(hostDeny, "Best Builder") == "admins (default)");
+		CHECK(DefaultRowDecision(closed, "BetterCheats") == "deny (default)");
 	}
 
 	// The first join during `admin pair`: no secret yet, so no hold and the denies; once paired and proven, the allows.
@@ -2252,6 +2257,17 @@ int main()
 		CHECK(WordSplit::TakeArg(kept, at) == "Best Builder.some_feature" && at == 3);
 		CHECK(WordSplit::TakeArg(kept, at) == "extra" && at == 4);
 
+		// unset takes the same spaced name as deny, then removes that rule.
+		{
+			Model um;
+			std::string ue;
+			CHECK(SetRule(um, "Best Builder.*", true, ue) && um.rules.size() == 1);
+			Args unsetArgs = { "unset", "Best Builder.*" };
+			at = 0;
+			CHECK(WordSplit::TakeArg(unsetArgs, at) == "unset");
+			CHECK(UnsetRule(um, WordSplit::TakeArg(unsetArgs, at), ue) && um.rules.empty() && at == unsetArgs.size());
+		}
+
 		Args oneQuoted = { "\"Best Builder\".x" };
 		at = 0;
 		CHECK(WordSplit::TakeArg(oneQuoted, at) == "Best Builder.x");
@@ -2289,11 +2305,11 @@ int main()
 		row.plugin = "Best Builder";
 		row.id = "snap";
 		const std::vector<KnownFeatures::Entry> known = { row };
-		CHECK(RuleCheckNotice("Best Builder.snap", known).empty());
-		CHECK(RuleCheckNotice("best builder.*", known).empty());
-		CHECK(RuleCheckNotice("Best_Builder.*", known).find("Best_Builder.*") != std::string::npos);
-		CHECK(RuleCheckNotice("Best Builder.nope", known).find("no remembered feature matches") != std::string::npos);
-		const std::string none = RuleCheckNotice("Best_Builder.*", {});
+		CHECK(KnownFeatures::RuleCheckNotice("Best Builder.snap", known).empty());
+		CHECK(KnownFeatures::RuleCheckNotice("best builder.*", known).empty());
+		CHECK(KnownFeatures::RuleCheckNotice("Best_Builder.*", known).find("Best_Builder.*") != std::string::npos);
+		CHECK(KnownFeatures::RuleCheckNotice("Best Builder.nope", known).find("no remembered feature matches") != std::string::npos);
+		const std::string none = KnownFeatures::RuleCheckNotice("Best_Builder.*", {});
 		CHECK(none.find("no mod features are remembered") != std::string::npos && none.find("Best_Builder") == std::string::npos);
 	}
 

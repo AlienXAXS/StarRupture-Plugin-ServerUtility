@@ -533,6 +533,14 @@ namespace RulesModel
 			[&](const Rule& r) { return r.id == "*" && r.deny && !r.adminsOnly && SamePlugin(r.plugin, plugin); });
 	}
 
+	std::string DefaultRowDecision(const Model& m, const std::string& plugin)
+	{
+		if (DefaultRowAdminsOnly(m, plugin)) return "admins (default)";
+		const auto whole = std::find_if(m.rules.begin(), m.rules.end(),
+			[&](const Rule& r) { return r.id == "*" && r.deny && !r.adminsOnly && SamePlugin(r.plugin, plugin); });
+		return whole != m.rules.end() ? "deny (" + whole->plugin + ".*)" : std::string("deny (default)");
+	}
+
 	HeldStep NextHeldStep(bool alive, bool idRead, unsigned long long heldMs)
 	{
 		if (!alive) return HeldStep::Drop;

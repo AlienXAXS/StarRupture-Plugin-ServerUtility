@@ -153,6 +153,8 @@ namespace RulesModel
 	// "Admins only (default)" is true of a built-in default row only while the host's
 	// own rules leave it to admins: not under default=deny and not under a Plugin.*=deny.
 	bool DefaultRowAdminsOnly(const Model& m, const std::string& plugin);
+	// What a default row reads in the host's list: "admins (default)", "deny (Plugin.*)" while a whole-mod deny decides it, else "deny (default)".
+	std::string DefaultRowDecision(const Model& m, const std::string& plugin);
 
 	// Per-connection records, keyed by the connection and never by the player's
 	// ID: two connections can read the same ID (a player and one who copied it),

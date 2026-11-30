@@ -133,7 +133,7 @@ namespace Cmd_HostRules
 			const std::vector<RulesModel::DefaultRow> defaults = RulesModel::ActiveDefaultRows(m);
 			std::vector<std::string> rules;
 			for (const auto& r : m.rules) rules.push_back("  " + r.plugin + "." + r.id + " = " + (r.adminsOnly ? "admins" : r.deny ? "deny" : "allow"));
-			for (const auto& d : defaults) rules.push_back(std::string("  ") + d.plugin + "." + d.id + (RulesModel::DefaultRowAdminsOnly(m, d.plugin) ? " = admins (default)" : " = deny (default)"));
+			for (const auto& d : defaults) rules.push_back(std::string("  ") + d.plugin + "." + d.id + " = " + RulesModel::DefaultRowDecision(m, d.plugin));
 			if (rules.empty()) AddLine(out, "  rules: none");
 			else AddList(out, rules, limit);
 
