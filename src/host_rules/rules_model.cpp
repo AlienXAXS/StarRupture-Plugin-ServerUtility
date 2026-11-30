@@ -405,33 +405,45 @@ namespace RulesModel
 		return RulesText(PlayerModel(m, f), remote && !f.admin);
 	}
 
+	namespace
+	{
+		// One resolution, the one enforcement uses. by: the host rule that decided it ("Plugin.id",
+		// "Plugin.*"), empty when the built-in default row or the default did.
+		struct Resolved { Decision decision; std::string by; };
+
+		Resolved ResolveBy(const Model& m, const PlayerFlags& f, const std::string& plugin, const std::string& id)
+		{
+			static const char* const kRuleDeny   = "Turned off by this server's rules. Ask the server's admin.";
+			static const char* const kAdminsOnly = "Only this server's admins can use this.";
+			if (f.exemptRules) return { { true, "ExemptRules" }, "" };
+			// The rows the player's text holds, read the way the loader reads them: the exact row, then
+			// Plugin.*, then the default. A remote player is meant (default rows apply, except for an admin).
+			const Model eff = NeedsOwnRules(f) ? PlayerModel(m, f) : m;
+			const auto row = [&](const std::string& rid) -> const Rule*
+			{
+				if (IsOwnMod(plugin)) return nullptr;   // RulesText leaves the host's rows for this mod out
+				for (const Rule& r : eff.rules)
+					if (SamePlugin(r.plugin, plugin) && r.id == rid) return &r;
+				return nullptr;
+			};
+			if (const Rule* r = row(id))
+				return { { !r->deny, !r->deny ? "allowed by a rule" : r->adminsOnly ? kAdminsOnly : kRuleDeny }, r->plugin + "." + r->id };
+			if (!f.admin && !IsOwnMod(plugin))
+			{
+				const std::vector<DefaultRow> defaults = ActiveDefaultRows(eff);
+				if (std::any_of(defaults.begin(), defaults.end(),
+					[&](const DefaultRow& d) { return SamePlugin(d.plugin, plugin) && id == d.id; }))
+					return { { false, kAdminsOnly }, "" };
+			}
+			if (const Rule* r = row("*"))
+				return { { !r->deny, !r->deny ? "allowed for the whole mod" : r->adminsOnly ? kAdminsOnly : kRuleDeny }, r->plugin + ".*" };
+			return { { !m.defaultDeny, m.defaultDeny ? kRuleDeny : "allowed by the default" }, "" };
+		}
+	}
+
 	Decision Resolve(const Model& m, const PlayerFlags& f, const std::string& plugin, const std::string& id)
 	{
-		static const char* const kRuleDeny   = "Turned off by this server's rules. Ask the server's admin.";
-		static const char* const kAdminsOnly = "Only this server's admins can use this.";
-		if (f.exemptRules) return { true, "ExemptRules" };
-		// The rows the player's text holds, read the way the loader reads them: the exact row, then
-		// Plugin.*, then the default. A remote player is meant (default rows apply, except for an admin).
-		const Model eff = NeedsOwnRules(f) ? PlayerModel(m, f) : m;
-		const auto row = [&](const std::string& rid) -> const Rule*
-		{
-			if (IsOwnMod(plugin)) return nullptr;   // RulesText leaves the host's rows for this mod out
-			for (const Rule& r : eff.rules)
-				if (SamePlugin(r.plugin, plugin) && r.id == rid) return &r;
-			return nullptr;
-		};
-		if (const Rule* r = row(id))
-			return { !r->deny, !r->deny ? "allowed by a rule" : r->adminsOnly ? kAdminsOnly : kRuleDeny };
-		if (!f.admin && !IsOwnMod(plugin))
-		{
-			const std::vector<DefaultRow> defaults = ActiveDefaultRows(eff);
-			if (std::any_of(defaults.begin(), defaults.end(),
-				[&](const DefaultRow& d) { return SamePlugin(d.plugin, plugin) && id == d.id; }))
-				return { false, kAdminsOnly };
-		}
-		if (const Rule* r = row("*"))
-			return { !r->deny, !r->deny ? "allowed for the whole mod" : r->adminsOnly ? kAdminsOnly : kRuleDeny };
-		return { !m.defaultDeny, m.defaultDeny ? kRuleDeny : "allowed by the default" };
+		return ResolveBy(m, f, plugin, id).decision;
 	}
 
 	std::string VersionMinimumsText(const Model& m)
@@ -526,19 +538,15 @@ namespace RulesModel
 		return f;
 	}
 
-	bool DefaultRowAdminsOnly(const Model& m, const std::string& plugin)
+	std::string DefaultRowDecision(const Model& m, const std::string& plugin, const std::string& id)
 	{
-		if (m.defaultDeny) return false;
-		return std::none_of(m.rules.begin(), m.rules.end(),
-			[&](const Rule& r) { return r.id == "*" && r.deny && !r.adminsOnly && SamePlugin(r.plugin, plugin); });
-	}
-
-	std::string DefaultRowDecision(const Model& m, const std::string& plugin)
-	{
-		if (DefaultRowAdminsOnly(m, plugin)) return "admins (default)";
-		const auto whole = std::find_if(m.rules.begin(), m.rules.end(),
-			[&](const Rule& r) { return r.id == "*" && r.deny && !r.adminsOnly && SamePlugin(r.plugin, plugin); });
-		return whole != m.rules.end() ? "deny (" + whole->plugin + ".*)" : std::string("deny (default)");
+		PlayerFlags admin;
+		admin.admin = true;
+		const Resolved a = ResolveBy(m, admin, plugin, id);
+		const Resolved p = ResolveBy(m, PlayerFlags(), plugin, id);
+		const char* word = a.decision.allowed ? (p.decision.allowed ? "allow" : "admins") : "deny";
+		const std::string& by = !p.by.empty() ? p.by : a.by;
+		return std::string(word) + " (" + (by.empty() ? std::string("default") : by) + ")";
 	}
 
 	HeldStep NextHeldStep(bool alive, bool idRead, unsigned long long heldMs)

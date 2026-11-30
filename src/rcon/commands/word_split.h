@@ -33,24 +33,15 @@ namespace WordSplit
 		return word;
 	}
 
-	// The words of a command as the mod loader hands them over. Its tokenizer drops
-	// double quotes, so a quoted name with a space arrives as one argument. A loader
-	// that kept the quotes would split it into pieces that carry them; those are put
-	// back together here, so the same code reads both.
+	// The words of a command as the mod loader hands them over. Every loader that has the
+	// console (interface v63, first released in v1.19.0) tokenizes the same way: double quotes are
+	// dropped and a quoted run is one argument, so a name with a space arrives whole.
 	using Args = std::vector<std::string>;
 
-	// The next word from argv, starting at argv[i]; i moves past it. An argument that
-	// opens a quote it does not close takes the following ones, up to the closing
-	// quote. The quotes are not part of the word.
+	// The next word from argv, starting at argv[i]; i moves past it. Empty past the end.
 	inline std::string TakeArg(const Args& argv, size_t& i)
 	{
-		if (i >= argv.size()) return {};
-		std::string text = argv[i++];
-		auto quotes = [](const std::string& s) { return std::count(s.begin(), s.end(), '"'); };
-		while (quotes(text) % 2 == 1 && i < argv.size())
-			text += ' ' + argv[i++];
-		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
-		return text;
+		return i < argv.size() ? argv[i++] : std::string();
 	}
 
 	// The rest of argv as "<name...> <last>": the last word, and the words before it
@@ -94,7 +85,7 @@ namespace WordSplit
 			if (a.size() >= 6 && _strnicmp(a.c_str(), "label=", 6) == 0)
 				return out + RestText(argv, i);
 			const size_t space = a.find(' ');
-			if (space == std::string::npos || a.find('"') != std::string::npos)
+			if (space == std::string::npos)
 			{
 				out += a;
 				continue;

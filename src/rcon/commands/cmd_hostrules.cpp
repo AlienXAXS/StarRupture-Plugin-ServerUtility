@@ -133,7 +133,7 @@ namespace Cmd_HostRules
 			const std::vector<RulesModel::DefaultRow> defaults = RulesModel::ActiveDefaultRows(m);
 			std::vector<std::string> rules;
 			for (const auto& r : m.rules) rules.push_back("  " + r.plugin + "." + r.id + " = " + (r.adminsOnly ? "admins" : r.deny ? "deny" : "allow"));
-			for (const auto& d : defaults) rules.push_back(std::string("  ") + d.plugin + "." + d.id + " = " + RulesModel::DefaultRowDecision(m, d.plugin));
+			for (const auto& d : defaults) rules.push_back(std::string("  ") + d.plugin + "." + d.id + " = " + RulesModel::DefaultRowDecision(m, d.plugin, d.id));
 			if (rules.empty()) AddLine(out, "  rules: none");
 			else AddList(out, rules, limit);
 
@@ -236,7 +236,12 @@ namespace Cmd_HostRules
 				if (key.empty() || at < args.size()) return kUsage;
 				const std::string saved = Apply("rule.set", { key, sub });
 				if (sub == "unset" || saved.rfind("Error:", 0) == 0) return saved;
-				return saved + KnownFeatures::RuleCheckNotice(key, KnownFeatures::Snapshot());
+				std::string reply = saved;
+				std::istringstream notice(KnownFeatures::RuleCheckNotice(key, KnownFeatures::Snapshot()));
+				std::string line;
+				while (std::getline(notice, line))
+					if (!AddLine(reply, line, kMaxReply)) break;
+				return reply;
 			}
 
 			if (sub == "default")

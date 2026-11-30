@@ -150,11 +150,10 @@ namespace RulesModel
 	// The flags a held connection gets: the admin's own, nothing else (a proven
 	// admin with ExemptRules or Sections= gets those when the check passes).
 	PlayerFlags HoldFlags();
-	// "Admins only (default)" is true of a built-in default row only while the host's
-	// own rules leave it to admins: not under default=deny and not under a Plugin.*=deny.
-	bool DefaultRowAdminsOnly(const Model& m, const std::string& plugin);
-	// What a default row reads in the host's list: "admins (default)", "deny (Plugin.*)" while a whole-mod deny decides it, else "deny (default)".
-	std::string DefaultRowDecision(const Model& m, const std::string& plugin);
+	// What a built-in default row reads in the host's list: what a proven admin and a player are given
+	// (Resolve, the same resolution enforcement uses) as "allow", "admins" or "deny", then the rule that
+	// decides it in brackets: "Plugin.*" or "Plugin.id" when a host rule does, else "default".
+	std::string DefaultRowDecision(const Model& m, const std::string& plugin, const std::string& id);
 
 	// Per-connection records, keyed by the connection and never by the player's
 	// ID: two connections can read the same ID (a player and one who copied it),

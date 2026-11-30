@@ -17,7 +17,7 @@ namespace PluginCommands
 
 	// -----------------------------------------------------------------------
 	// Handler side: the loader calls this for every command we registered,
-	// with the CommandFunc as userData.
+	// with the registered CommandFunc or ArgvFunc as userData.
 	// -----------------------------------------------------------------------
 	static void WriteLines(IPluginConsole* console, PluginConsoleSink sink, const std::string& text)
 	{

@@ -1052,14 +1052,55 @@ static void ProofHoldTests()
 			CHECK(sent(*m, h, 1, t0 + 100, admin(true, false, true)) == sent(*m, h2, 1, t0 + 100, admin(true, true, true)));
 		}
 		CHECK(PlayerRulesText(closed, FlagsFor(true, false, {}, true), true) == "default=deny\n");   // T3
-		CHECK(!DefaultRowAdminsOnly(closed, "BetterCheats") && DefaultRowAdminsOnly(none, "BetterCheats"));
-		CHECK(!DefaultRowAdminsOnly(hostDeny, "bettercheats") && DefaultRowAdminsOnly(hostDeny, "Best Builder"));
-		CHECK(DefaultRowAdminsOnly(adminsRow, "BetterCheats"));
-		// The list names the rule that decides a default row: the whole-mod deny, not "(default)".
-		CHECK(DefaultRowDecision(none, "BetterCheats") == "admins (default)");
-		CHECK(DefaultRowDecision(hostDeny, "bettercheats") == "deny (BetterCheats.*)");
-		CHECK(DefaultRowDecision(hostDeny, "Best Builder") == "admins (default)");
-		CHECK(DefaultRowDecision(closed, "BetterCheats") == "deny (default)");
+		// The list label is what enforcement gives a proven admin and a player, and names the rule that decides it.
+		const auto label = [&](const std::vector<std::string>& lines, const char* id) { return DefaultRowDecision(ParseText(lines, dw), "BetterCheats", id); };
+		const auto allowed = [&](const std::vector<std::string>& lines, bool admin, const char* id)
+		{
+			PlayerFlags f;
+			f.admin = admin;
+			return Resolve(ParseText(lines, dw), f, "BetterCheats", id).allowed;
+		};
+		const std::vector<std::string> allowDefault = { "[Policy]", "Default=allow" };
+		const std::vector<std::string> denyDefault = { "[Policy]", "Default=deny" };
+		const auto with = [](std::vector<std::string> base, const std::string& rule) { base.push_back("[Rules]"); base.push_back(rule); return base; };
+		const char* const row = "stack-size";   // a built-in default row
+		const char* const open = "wind-mute";   // not one
+		CHECK(DefaultRowDecision(none, "BetterCheats", row) == "admins (default)");
+		CHECK(label(allowDefault, row) == "admins (default)" && !allowed(allowDefault, false, row) && allowed(allowDefault, true, row));
+		CHECK(label(denyDefault, row) == "deny (default)" && !allowed(denyDefault, false, row) && !allowed(denyDefault, true, row));
+		CHECK(label(allowDefault, open) == "allow (default)" && label(denyDefault, open) == "deny (default)");
+		for (const std::vector<std::string>& base : { allowDefault, denyDefault })
+		{
+			const bool dd = base == denyDefault;
+			// Whole-mod allow and admins: a proven admin is allowed, a player is not (the row is admins only).
+			for (const char* rule : { "BetterCheats.*=allow", "BetterCheats.*=admins" })
+			{
+				CHECK(label(with(base, rule), row) == "admins (BetterCheats.*)");
+				CHECK(!allowed(with(base, rule), false, row) && allowed(with(base, rule), true, row));
+			}
+			CHECK(label(with(base, "BetterCheats.*=allow"), open) == "allow (BetterCheats.*)");
+			CHECK(label(with(base, "BetterCheats.*=admins"), open) == "admins (BetterCheats.*)");
+			// Whole-mod deny: denied for both.
+			CHECK(label(with(base, "BetterCheats.*=deny"), row) == "deny (BetterCheats.*)");
+			CHECK(!allowed(with(base, "BetterCheats.*=deny"), false, row) && !allowed(with(base, "BetterCheats.*=deny"), true, row));
+			CHECK(label(with(base, "BetterCheats.*=deny"), open) == "deny (BetterCheats.*)");
+			// A rule for a different mod changes nothing here.
+			CHECK(label(with(base, "Best Builder.*=allow"), row) == (dd ? "deny (default)" : "admins (default)"));
+		}
+		// A feature-level rule names itself for that feature (an exact allow opens a default row).
+		for (const char* rule : { "BetterCheats.stack-size=allow", "BetterCheats.stack-size=admins", "BetterCheats.stack-size=deny" })
+		{
+			const std::string expect = std::string(rule).find("=allow") != std::string::npos ? "allow (BetterCheats.stack-size)"
+				: std::string(rule).find("=admins") != std::string::npos ? "admins (BetterCheats.stack-size)" : "deny (BetterCheats.stack-size)";
+			CHECK(label(with(allowDefault, rule), row) == expect);
+		}
+		// A feature rule and a whole-mod rule together: the feature rule decides for its feature, the whole-mod rule for the rest.
+		{
+			const std::vector<std::string> both = { "[Policy]", "Default=deny", "[Rules]", "BetterCheats.*=allow", "BetterCheats.stack-size=deny" };
+			CHECK(label(both, "stack-size") == "deny (BetterCheats.stack-size)");
+			CHECK(label(both, "inventory-slot-size") == "admins (BetterCheats.*)");
+			CHECK(!allowed(both, true, "stack-size") && allowed(both, true, "inventory-slot-size") && !allowed(both, false, "inventory-slot-size"));
+		}
 	}
 
 	// The first join during `admin pair`: no secret yet, so no hold and the denies; once paired and proven, the allows.
@@ -2242,7 +2283,7 @@ int main()
 	}
 
 	// Console arguments as the loader splits them. Its tokenizer drops quotes, so a quoted name
-	// is one argument; a loader that kept them sends pieces that carry the quotes.
+	// is one argument.
 	{
 		using WordSplit::Args;
 		size_t at = 0;
@@ -2250,12 +2291,6 @@ int main()
 		CHECK(WordSplit::TakeArg(stripped, at) == "deny");
 		CHECK(WordSplit::TakeArg(stripped, at) == "Best Builder.some_feature" && at == 2);
 		CHECK(WordSplit::TakeArg(stripped, at).empty());
-
-		Args kept = { "deny", "\"Best", "Builder.some_feature\"", "extra" };
-		at = 0;
-		CHECK(WordSplit::TakeArg(kept, at) == "deny");
-		CHECK(WordSplit::TakeArg(kept, at) == "Best Builder.some_feature" && at == 3);
-		CHECK(WordSplit::TakeArg(kept, at) == "extra" && at == 4);
 
 		// unset takes the same spaced name as deny, then removes that rule.
 		{
@@ -2268,10 +2303,6 @@ int main()
 			CHECK(UnsetRule(um, WordSplit::TakeArg(unsetArgs, at), ue) && um.rules.empty() && at == unsetArgs.size());
 		}
 
-		Args oneQuoted = { "\"Best Builder\".x" };
-		at = 0;
-		CHECK(WordSplit::TakeArg(oneQuoted, at) == "Best Builder.x");
-
 		Args single = { "allow", "RuptureTimer.*" };
 		at = 0;
 		CHECK(WordSplit::TakeArg(single, at) == "allow" && WordSplit::TakeArg(single, at) == "RuptureTimer.*");
@@ -2280,7 +2311,6 @@ int main()
 		std::string name, ver;
 		CHECK(WordSplit::NameAndLast({ "Best Builder", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
 		CHECK(WordSplit::NameAndLast({ "Best", "Builder", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
-		CHECK(WordSplit::NameAndLast({ "\"Best", "Builder\"", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
 		CHECK(WordSplit::NameAndLast({ "RuptureTimer", "0.11.0" }, 0, name, ver) && name == "RuptureTimer" && ver == "0.11.0");
 		CHECK(!WordSplit::NameAndLast({ "RuptureTimer" }, 0, name, ver));
 		CHECK(!WordSplit::NameAndLast({}, 0, name, ver));
@@ -2293,10 +2323,11 @@ int main()
 		CHECK(PlayerList::ApplyFlags(e, flags, err));
 		CHECK(e.admin && e.sections.size() == 2 && e.sections[0] == "Best Builder.x" && e.label == "Al the Admin");
 		CHECK(WordSplit::FlagsText({ "sections=wave;save", "exemptrules" }, 0) == "sections=wave;save exemptrules");
-		CHECK(WordSplit::FlagsText({ "sections=\"Best", "Builder.x\"", "admin" }, 0) == "sections=\"Best Builder.x\" admin");
-		PlayerList::Entry kept2;
-		CHECK(PlayerList::ApplyFlags(kept2, WordSplit::FlagsText({ "sections=\"Best", "Builder.x\"", "admin" }, 0), err));
-		CHECK(kept2.admin && kept2.sections.size() == 1 && kept2.sections[0] == "Best Builder.x");
+		// A quoted pair of flags is one word, so it is one unknown flag, not two flags.
+		PlayerList::Entry quotedPair;
+		CHECK(WordSplit::FlagsText({ "admin exemptrules" }, 0) == "\"admin exemptrules\"");
+		CHECK(!PlayerList::ApplyFlags(quotedPair, WordSplit::FlagsText({ "admin exemptrules" }, 0), err));
+		CHECK(err.find("admin exemptrules") != std::string::npos && !quotedPair.admin && !quotedPair.exemptRules);
 		CHECK(WordSplit::FlagsText({ "label=a", "b", "c" }, 0) == "label=a b c");
 		CHECK(WordSplit::RestText({ "a", "b c" }, 0) == "a b c");
 
