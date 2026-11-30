@@ -71,6 +71,7 @@ namespace ServerUtilityFields
 	inline constexpr const char* AddNetworkActor        = "UReplicationGraph::AddNetworkActor";
 	inline constexpr const char* RemoveNetworkActor     = "UReplicationGraph::RemoveNetworkActor";
 	inline constexpr const char* AddNewItem             = "UAuItemsComponent::AddNewItem";
+	inline constexpr const char* DepleteResource        = "ACrGatherableBaseActor::DepleteResource";
 
 	// UCrDedicatedServerSettingsComp, which ParseSettings fills in.
 	inline auto SessionName      = SERVER_UTILITY_NATIVE(EngineString, UCrDedicatedServerSettingsComp, SessionName,      0xB8);
@@ -196,6 +197,12 @@ namespace ServerUtilityFields
 	inline auto ResizeInventorySize       = SR_PARAMS_SIZE(CrInventoryComponent, ServerResizeInventory);
 	inline auto ResizeInventoryColumns    = SR_PARAM(CrInventoryComponent, ServerResizeInventory, Columns);
 	inline auto ResizeInventoryRows       = SR_PARAM(CrInventoryComponent, ServerResizeInventory, Rows);
+
+	// What the su.cheat plant op reads: the stack count in the FCrMinedResource a wild plant's depletion
+	// returns (a member the SDK dumps as padding, so only the loader's map can place it), and the
+	// struct's size, checked because the hook writes into the caller's copy.
+	inline auto MinedResourceSize  = SR_SIZE_CHECK(FCrMinedResource);
+	inline auto MinedResourceCount = SERVER_UTILITY_NATIVE(int32_t, FCrMinedResource, Count, 0x0);
 
 	// What the su.cheat mine op reads and calls: the player character's mining boost attribute set and
 	// its two boost attributes, and the gameplay tag calls for the overheating tag: the ability
@@ -374,6 +381,12 @@ namespace ServerUtilityFields
 		AddTagsSize, AddTagsActor, AddTagsTags, AddTagsReplicate, RemoveTagsSize, RemoveTagsActor, RemoveTagsTags,
 		RemoveTagsReplicate, GetAscSize, GetAscActor, GetAscResult, TagCountSize, TagCountTag, TagCountResult) };
 
+	// The su.cheat plant op: the depletion call the pickup hook sits on, the returned struct's size and
+	// its count, and the pawn's controller (the player behind the pick). While it is off `cap` reports
+	// the op off.
+	inline PluginMap::Feature CheatPlant{ "cheat-plant", "Plant pickup", PluginMap::KeysOf(
+		DepleteResource, MinedResourceSize, MinedResourceCount, PawnController) };
+
 	// The su.cheat stat op: the 13 attribute sets and their Current, Max and Min attributes. While it is
 	// off `cap` reports the op off.
 	inline PluginMap::Feature CheatStat{ "cheat-stat", "Player stats", PluginMap::KeysOf(SU_STAT_KEYS_ALL) };
@@ -414,7 +427,7 @@ namespace ServerUtilityFields
 	// feature off.
 	inline bool Resolve(IPluginSelf* self, IPluginHookScanner* scanner)
 	{
-		PluginMap::DeclareFeatures(scanner, self, PlayerLookup, PlayerList, PlayerActions, GatherableRelevancy, SaveCommand, CheatGive, CheatWave, CheatCorp, CheatPower, CheatEnemy, CheatWeapon, CheatGrid, CheatMine, CheatStat, CheatSkill, CheatMove, CheatBuildUnlock, CheatBuildCost, CheatBuildStability, CheatBuildWindows, CheatBuildBenches);
+		PluginMap::DeclareFeatures(scanner, self, PlayerLookup, PlayerList, PlayerActions, GatherableRelevancy, SaveCommand, CheatGive, CheatWave, CheatCorp, CheatPower, CheatEnemy, CheatWeapon, CheatGrid, CheatMine, CheatPlant, CheatStat, CheatSkill, CheatMove, CheatBuildUnlock, CheatBuildCost, CheatBuildStability, CheatBuildWindows, CheatBuildBenches);
 
 		// A miss only turns off the features that list the key. Every row is
 		// asked even after a miss, so the loader's log lists them all.
@@ -430,6 +443,7 @@ namespace ServerUtilityFields
 			CharacterWeaponAttributes, WeaponDamageMod, WeaponFireRateMod,
 			InventoryGridColumns, InventoryGridRows, InventorySlots, InventorySlotSize, InventorySlotItemId,
 			ResizeInventorySize, ResizeInventoryColumns, ResizeInventoryRows,
+			MinedResourceSize, MinedResourceCount,
 			CharacterMiningBoost, MiningBoostCurrent, MiningBoostMax, GameplayTagSize, GameplayTagName, TagContainerTags,
 			AddTagsSize, AddTagsActor, AddTagsTags, AddTagsReplicate, RemoveTagsSize, RemoveTagsActor, RemoveTagsTags,
 			RemoveTagsReplicate, GetAscSize, GetAscActor, GetAscResult, TagCountSize, TagCountTag, TagCountResult,
@@ -446,7 +460,7 @@ namespace ServerUtilityFields
 
 		// One line per feature the loader switched off, so the text names
 		// exactly what is off and follows the feature's key list.
-		for (const PluginMap::Feature* f : { &PlayerLookup, &PlayerList, &PlayerActions, &GatherableRelevancy, &SaveCommand, &CheatGive, &CheatWave, &CheatCorp, &CheatPower, &CheatEnemy, &CheatWeapon, &CheatGrid, &CheatMine, &CheatStat, &CheatSkill, &CheatMove, &CheatBuildUnlock, &CheatBuildCost, &CheatBuildStability, &CheatBuildWindows, &CheatBuildBenches })
+		for (const PluginMap::Feature* f : { &PlayerLookup, &PlayerList, &PlayerActions, &GatherableRelevancy, &SaveCommand, &CheatGive, &CheatWave, &CheatCorp, &CheatPower, &CheatEnemy, &CheatWeapon, &CheatGrid, &CheatMine, &CheatPlant, &CheatStat, &CheatSkill, &CheatMove, &CheatBuildUnlock, &CheatBuildCost, &CheatBuildStability, &CheatBuildWindows, &CheatBuildBenches })
 		{
 			if (!f->On())
 				LOG_WARN("[%s] The loader has no row for one of its engine members on this game build - %s is off",

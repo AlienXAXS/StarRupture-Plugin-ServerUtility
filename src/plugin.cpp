@@ -105,6 +105,7 @@ static void OnEngineShutdown()
 	CheatLedgerGame::Shutdown();
 	OpStackGame::Shutdown();
 	OpBuildGame::Shutdown();
+	OpPlantGame::Shutdown();
 	OpPowerGame::Shutdown();
 	OpEnemyGame::Shutdown();
 #endif
@@ -157,6 +158,7 @@ __declspec(dllexport) void OnPluginLoadHooks(IPluginSelf* self, IPluginHookScann
 	OpPowerGame::Resolve(self, scanner);
 	OpEnemyGame::Resolve(self, scanner);
 	OpBuildGame::Resolve(self, scanner);
+	OpPlantGame::Resolve(self, scanner);
 #endif
 
 	// Optional: without it the DSSettings command-line bypass is skipped, but the
@@ -284,6 +286,7 @@ __declspec(dllexport) void PluginShutdown()
 	CheatLedgerGame::Shutdown();
 	OpStackGame::Shutdown();
 	OpBuildGame::Shutdown();
+	OpPlantGame::Shutdown();
 	OpPowerGame::Shutdown();
 	OpEnemyGame::Shutdown();
 #endif

@@ -4,9 +4,9 @@
 // caller's plant pickup multiplier in place (or back to normal), and builds the reply. The
 // multiplier is a personal Toggle in the revert ledger (the glue makes the entry): feature
 // kFeature, slot kSlot. It reverts when the player leaves, when the feature is denied for them and
-// at server stop. Nothing is written to the game; a post-hook on the plant's depletion reads the
-// multiplier through MultiplierFor and adds the extra items. The game side comes in through Env,
-// so this runs in unit tests.
+// at server stop. Nothing is written to the game's data; a post-hook on the plant's depletion reads
+// the multiplier through MultiplierFor and scales the count the game is about to add. The game side
+// comes in through Env, so this runs in unit tests.
 #include "cheat_dispatch.h"
 
 #include <cstdint>
@@ -21,7 +21,7 @@ namespace OpPlant
 
 	constexpr int kMultMin = 1, kMultMax = 5;
 
-	constexpr const char* kTextOff     = "Not available on this server's game build.";
+	constexpr const char* kTextOff     = "This server can't do this yet.";
 	constexpr const char* kTextNoWorld = "Not in a world right now.";
 	constexpr const char* kTextFailed  = "Couldn't change your plant pickup on this server.";
 	constexpr const char* kTextRange   = "Plant pickup must be 1 to 5.";
@@ -29,7 +29,7 @@ namespace OpPlant
 
 	struct Env
 	{
-		// Is the plant depletion hook usable on this server right now (its row resolved).
+		// Is the plant depletion hook usable on this server right now (its rows resolved).
 		std::function<bool()> available;
 		// Is a world loaded.
 		std::function<bool()> inWorld;
@@ -62,4 +62,12 @@ namespace OpPlant
 	// applied and when the entry is reverted (leave, deny, stop). Installs the hook when the first
 	// player goes above 1 and removes it when the last one goes back.
 	void SetMultiplier(const std::string& playerId, int mult);
+}
+
+namespace PlantMath
+{
+	// The item count a pickup gives with the player's multiplier: count unchanged when it is not
+	// above 0 or the multiplier is 1 or less, else count times the multiplier (clamped to
+	// OpPlant::kMultMax), capped at the largest int32.
+	int32_t Scaled(int32_t count, int mult);
 }

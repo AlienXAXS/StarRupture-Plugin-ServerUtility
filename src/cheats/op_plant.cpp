@@ -101,3 +101,14 @@ namespace OpPlant
 		return res;
 	}
 }
+
+namespace PlantMath
+{
+	int32_t Scaled(int32_t count, int mult)
+	{
+		if (count <= 0 || mult <= 1)
+			return count;
+		const int64_t scaled = static_cast<int64_t>(count) * (mult > OpPlant::kMultMax ? OpPlant::kMultMax : mult);
+		return scaled > INT32_MAX ? INT32_MAX : static_cast<int32_t>(scaled);
+	}
+}
