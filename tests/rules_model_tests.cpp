@@ -1371,6 +1371,116 @@ static void PlayerRulesTests()
 		CHECK(wideStates[0].allowed && wideStates[1].allowed && !wideStates[2].allowed);
 	}
 
+	// PlayerFeatureStates builds the player's model once, and still equals Resolve for every feature:
+	// default allow and deny, whole-mod rules, admins only, exact rules, and each kind of flag.
+	{
+		std::vector<RulesModel::Model> models(4);
+		models[0].defaultDeny = false;
+		CHECK(RulesModel::SetRule(models[0], "Mod.off", true, err));
+		CHECK(RulesModel::SetRule(models[0], "Mod.on", false, err));
+		CHECK(RulesModel::SetRuleAdminsOnly(models[0], "Mod.staff", err));
+		models[1].defaultDeny = true;
+		CHECK(RulesModel::SetRule(models[1], "Wide.*", false, err));
+		CHECK(RulesModel::SetRule(models[1], "Wide.y", true, err));
+		CHECK(RulesModel::SetRule(models[1], "Mod.on", false, err));
+		models[2].defaultDeny = false;
+		CHECK(RulesModel::SetRule(models[2], "Off.*", true, err));
+		CHECK(RulesModel::SetRule(models[2], "Off.ok", false, err));
+		CHECK(RulesModel::SetRuleAdminsOnly(models[2], "Staff.*", err));
+		models[3].defaultDeny = true;
+		CHECK(RulesModel::SetRuleAdminsOnly(models[3], "Mod.staff", err));
+		CHECK(RulesModel::SetRule(models[3], "Mod.*", false, err));
+		CHECK(RulesModel::SetRule(models[3], "Mod.off", true, err));
+
+		std::vector<RulesModel::PlayerFlags> flagSets(6);
+		flagSets[1].admin = true;
+		flagSets[2].exemptRules = true;
+		flagSets[3].sections = { "Mod.off" };
+		flagSets[4].sections = { "Off.*", "Wide.*" };
+		flagSets[5].admin = true;
+		flagSets[5].sections = { "Mod.staff", "Staff.*" };
+
+		const std::vector<std::pair<std::string, std::string>> many =
+			{ { "Mod", "off" }, { "Mod", "on" }, { "Mod", "staff" }, { "Mod", "plain" }, { "mod", "OFF" },
+			  { "Wide", "x" }, { "Wide", "y" }, { "Off", "ok" }, { "Off", "z" }, { "Staff", "a" }, { "Other", "q" } };
+		size_t compared = 0;
+		for (const RulesModel::Model& mm : models)
+			for (const RulesModel::PlayerFlags& ff : flagSets)
+			{
+				const auto st = RulesModel::PlayerFeatureStates(mm, ff, many);
+				CHECK(st.size() == many.size());
+				for (size_t i = 0; i < st.size() && i < many.size(); ++i, ++compared)
+					CHECK(st[i].plugin == many[i].first && st[i].id == many[i].second
+					      && st[i].allowed == RulesModel::Resolve(mm, ff, many[i].first, many[i].second).allowed);
+			}
+		CHECK(compared == models.size() * flagSets.size() * many.size());
+	}
+
+	// PlayerRulesFor: the real function behind the server's reply.
+	{
+		const auto entry = [](const char* plugin, const char* id, const char* title)
+		{
+			KnownFeatures::Entry en; en.plugin = plugin; en.id = id; en.title = title; return en;
+		};
+		const auto report = [](const char* plugin, const char* id, const char* title = "")
+		{
+			KnownFeatures::Report r; r.plugin = plugin; r.id = id; r.title = title; return r;
+		};
+		RulesModel::Model pm;
+		pm.message = "Host says hi";
+		CHECK(RulesModel::SetRule(pm, "Mod.off", true, err));
+		const std::vector<KnownFeatures::Entry> catalog =
+			{ entry("Mod", "aaa", ""), entry("Mod", "off", "Switched off"), entry("Other", "x", "Other X"), entry("Zed", "z", "") };
+
+		// Catalog order, title fallback to the id, and the state for this player.
+		{
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), catalog,
+				{ report("Zed", "z"), report("Mod", "off"), report("Mod", "aaa"), report("Other", "x") });
+			CHECK(r.message == "Host says hi");
+			CHECK(r.mods.size() == 3 && r.mods[0].plugin == "Mod" && r.mods[1].plugin == "Other" && r.mods[2].plugin == "Zed");
+			CHECK(r.mods[0].features.size() == 2 && r.mods[0].features[0].id == "aaa" && r.mods[0].features[0].label == "aaa"
+			      && r.mods[0].features[0].allowed);
+			CHECK(r.mods[0].features[1].id == "off" && r.mods[0].features[1].label == "Switched off" && !r.mods[0].features[1].allowed);
+			CHECK(r.mods[1].features[0].label == "Other X" && r.mods[2].features[0].label == "z");
+		}
+
+		// Nothing reported: the message alone, whatever the catalog holds. An empty catalog lists only the report.
+		{
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), catalog, {});
+			CHECK(r.message == "Host says hi" && r.mods.empty());
+			const AdminWire::PlayerRules none = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), {}, {});
+			CHECK(none.message == "Host says hi" && none.mods.empty());
+			const AdminWire::PlayerRules rep = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), {}, { report("New", "n", "New N") });
+			CHECK(rep.mods.size() == 1 && rep.mods[0].plugin == "New" && rep.mods[0].features[0].label == "New N" && rep.mods[0].features[0].allowed);
+		}
+
+		// Own mods only: a mod that only other players reported is never listed.
+		{
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), catalog, { report("Mod", "off") });
+			CHECK(r.mods.size() == 1 && r.mods[0].plugin == "Mod" && r.mods[0].features.size() == 1 && r.mods[0].features[0].id == "off");
+		}
+
+		// "Mod" and "MOD" are one group, named by the first spelling in catalog order.
+		{
+			const std::vector<KnownFeatures::Entry> mixed =
+				{ entry("Mod", "a", "A"), entry("MOD", "b", "B"), entry("Mod", "c", "C"), entry("Other", "x", "X") };
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), mixed,
+				{ report("mod", "a"), report("Mod", "b"), report("MOD", "c"), report("Other", "x") });
+			CHECK(r.mods.size() == 2 && r.mods[0].plugin == "Mod" && r.mods[0].features.size() == 3);
+			CHECK(r.mods[0].features[0].id == "a" && r.mods[0].features[1].id == "b" && r.mods[0].features[2].id == "c");
+			const auto groups = InGameAdminModel::GroupByMod(mixed);
+			CHECK(groups.size() == 2 && groups[0].plugin == "Mod" && groups[0].rows.size() == 3);
+		}
+
+		// The player's own Sections allowance reaches the result through the same flags the server reads.
+		{
+			RulesModel::PlayerFlags own;
+			own.sections = { "Mod.off" };
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, own, catalog, { report("Mod", "off") });
+			CHECK(r.mods.size() == 1 && r.mods[0].features[0].allowed);
+		}
+	}
+
 	// The server's answer for one connection, built the way the plugin does: the host message and
 	// the player's own result for each catalog feature.
 	int built = 0;
@@ -1458,17 +1568,36 @@ static void PlayerRulesTests()
 		CHECK(IgaRaw(*so, 1, "p9", req).empty());
 	}
 
-	// The reply holds no rule key, no minimum version and nothing of another player.
+	// The reply holds no rule key, no minimum version, no mod only others reported and nothing of
+	// another player. The strings are placeholders that can appear on the wire only by a leak.
 	{
-		const std::vector<std::string> raw = IgaRaw(*s, 1, "p9", req);
+		RulesModel::Model lm;
+		lm.message = "Host note QZMSG";
+		lm.minLoaderVersion = "7.7.7-QZMIN";
+		lm.defaultDeny = true;
+		CHECK(RulesModel::SetRule(lm, "QzOthers.qzhidden", true, err));
+		CHECK(RulesModel::SetRule(lm, "QzOwn.*", false, err));
+		CHECK(RulesModel::SetRuleAdminsOnly(lm, "QzOthers.qzstaff", err));
+		lm.modMins.push_back({ "QzOthers", "8.8.8-QZMOD" });
+		const auto entry = [](const char* plugin, const char* id, const char* title)
+		{
+			KnownFeatures::Entry en; en.plugin = plugin; en.id = id; en.title = title; return en;
+		};
+		const std::vector<KnownFeatures::Entry> catalog =
+			{ entry("QzOthers", "qzhidden", "Qz Hidden"), entry("QzOthers", "qzstaff", "Qz Staff"), entry("QzOwn", "qzfeat", "Qz Feature") };
+		KnownFeatures::Report rep; rep.plugin = "QzOwn"; rep.id = "qzfeat";
+		const std::vector<std::string> raw = AdminWire::EncodePlayerRules(
+			InGameAdminModel::PlayerRulesFor(lm, RulesModel::PlayerFlags(), catalog, { rep }));
 		CHECK(!raw.empty());
+		bool sawOwn = false, sawMsg = false;
 		for (const std::string& r : raw)
 		{
-			CHECK(r.find("9.9.9") == std::string::npos);
-			CHECK(r.find("Mod.off") == std::string::npos && r.find("Mod.staff") == std::string::npos && r.find("Wide.*") == std::string::npos);
-			CHECK(r.find("r1") == std::string::npos && r.find("a1") == std::string::npos);
-			CHECK(r.find("default") == std::string::npos && r.find("admins") == std::string::npos && r.find("deny") == std::string::npos);
+			sawOwn = sawOwn || r.find("qzfeat") != std::string::npos;
+			sawMsg = sawMsg || r.find("QZMSG") != std::string::npos;
+			for (const char* leak : { "QZMIN", "QZMOD", "QzOthers", "qzhidden", "qzstaff", "Qz Hidden", "Qz Staff", "QzOwn.*" })
+				CHECK(r.find(leak) == std::string::npos);
 		}
+		CHECK(sawOwn && sawMsg);   // the check above is not vacuous
 	}
 
 	// It goes through the rate limiter: a burst is answered up to the bucket, then dropped, with one audit line.
@@ -1486,7 +1615,105 @@ static void PlayerRulesTests()
 			if (a.find("sent too many requests") != std::string::npos) ++limitLines;
 		CHECK(limitLines == 1);
 		lim.now += 60;   // the bucket refills
+		CHECK(IgaRaw(*sl, 1, "p9", req).empty());   // the one answer was given: a repeat stays dropped
+		sl->OnDisconnect(1);   // a new connection asks afresh
+		CHECK(IgaRole(IgaSend(*sl, 1, "p9", IgaHello())) == "none");
 		CHECK(!IgaRaw(*sl, 1, "p9", req).empty());
+	}
+
+	// Answered once: a second request on the same connection gets nothing; a new connection (a hello
+	// on a fresh state) is answered again. A silent connection's own hello is dropped by the silence gate.
+	{
+		IgaEnv one; one.path = path; one.playerRules = e.playerRules;
+		auto so = MakeIga(one);
+		CHECK(IgaRole(IgaSend(*so, 1, "p9", IgaHello())) == "none");
+		CHECK(!IgaRaw(*so, 1, "p9", req).empty());
+		CHECK(IgaRaw(*so, 1, "p9", req).empty());
+		CHECK(IgaRaw(*so, 1, "p9", req).empty());
+		so->OnDisconnect(1);
+		CHECK(IgaRole(IgaSend(*so, 1, "p9", IgaHello())) == "none");
+		CHECK(!IgaRaw(*so, 1, "p9", req).empty());
+		CHECK(IgaRaw(*so, 1, "p9", req).empty());
+	}
+
+	// A change is pushed: one reply per asking connection per tick, none when it equals the last one
+	// sent, none to a connection that never asked, and none after the connection ended and began again.
+	{
+		std::string note = "Note A";
+		IgaEnv pe; pe.path = path;
+		pe.playerRules = [&](uint64_t, const std::string&)
+		{
+			AdminWire::PlayerRules r;
+			r.message = note;
+			r.mods.push_back({ "Mod", { { "on", "On", true } } });
+			return r;
+		};
+		auto sp = MakeIga(pe);
+		const auto texts = [](const std::vector<InGameAdminModel::Out>& outs, uint64_t conn, int& firstParts)
+		{
+			std::vector<std::string> raw;
+			for (const InGameAdminModel::Out& o : outs)
+				if (o.conn == conn) raw.push_back(o.data);
+			firstParts = 0;
+			std::string msg;
+			for (const AdminWire::Message& m : IgaDecode(raw))
+				if (m.part == 0) { ++firstParts; msg = m.text; }
+			return msg;
+		};
+		CHECK(IgaRole(IgaSend(*sp, 1, "p9", IgaHello())) == "none");
+		CHECK(IgaRole(IgaSend(*sp, 2, "p8", IgaHello())) == "none");   // never asks
+		CHECK(IgaRole(IgaSend(*sp, 3, "p7", IgaHello())) == "none");   // asks
+		CHECK(!IgaRaw(*sp, 1, "p9", req).empty());
+		CHECK(!IgaRaw(*sp, 3, "p7", req).empty());
+		CHECK(sp->TakeRulesPushes().empty());   // nothing changed yet
+
+		// A change that leaves the reply equal sends nothing.
+		sp->OnChanged("rules", 8);
+		CHECK(sp->TakeRulesPushes().empty());
+
+		// Several changes in one tick: one push per asking connection, never to the one that did not ask.
+		note = "Note B";
+		sp->OnChanged("rules", 9);
+		sp->OnChanged("players", 10);
+		sp->NoteRulesChanged();
+		sp->NoteRulesChanged(1);
+		{
+			const auto outs = sp->TakeRulesPushes();
+			int first = 0;
+			CHECK(texts(outs, 1, first) == "Note B" && first == 1);
+			CHECK(texts(outs, 3, first) == "Note B" && first == 1);
+			for (const InGameAdminModel::Out& o : outs)
+				CHECK(o.conn == 1 || o.conn == 3);
+		}
+		CHECK(sp->TakeRulesPushes().empty());   // consumed
+
+		// One connection's own change reaches that connection only.
+		note = "Note C";
+		sp->NoteRulesChanged(3);
+		{
+			const auto outs = sp->TakeRulesPushes();
+			int first = 0;
+			texts(outs, 1, first);
+			CHECK(first == 0);
+			CHECK(texts(outs, 3, first) == "Note C" && first == 1);
+		}
+
+		// A new connection has not asked: a change reaches it only after it asks.
+		sp->OnDisconnect(1);
+		CHECK(IgaRole(IgaSend(*sp, 1, "p9", IgaHello())) == "none");
+		note = "Note D";
+		sp->NoteRulesChanged();
+		{
+			const auto outs = sp->TakeRulesPushes();
+			int first = 0;
+			texts(outs, 1, first);
+			CHECK(first == 0);
+			CHECK(texts(outs, 3, first) == "Note D" && first == 1);
+		}
+		sp->OnDisconnect(3);
+		note = "Note E";
+		sp->NoteRulesChanged();
+		CHECK(sp->TakeRulesPushes().empty());
 	}
 	std::filesystem::remove(path);
 }

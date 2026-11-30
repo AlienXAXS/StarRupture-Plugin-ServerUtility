@@ -36,6 +36,11 @@ namespace
 	PanelHandle g_panel = nullptr;
 	std::atomic<bool> g_panelOpen{ false };
 
+	// The not-admin rules list in the form the view draws, kept until the client swaps in a new one.
+	AdminView::PlayerRulesInput g_rulesInput;
+	uint32_t g_rulesInputVersion = 0;
+	bool g_rulesInputValid = false;
+
 	// Window state that lives between frames.
 	struct UiState
 	{
@@ -602,8 +607,14 @@ namespace
 			Message(f, "You are not an admin on this server.");
 			if (f.view.havePlayerRules)
 			{
-				const AdminView::PlayerRulesInput input = AdminView::PlayerRulesInputOf(f.view.playerRules);
-				f.player = &input;
+				// Rebuilt only when the client swaps in a new list, not every frame.
+				if (!g_rulesInputValid || g_rulesInputVersion != f.view.playerRulesVersion)
+				{
+					g_rulesInput = AdminView::PlayerRulesInputOf(f.view.playerRules);
+					g_rulesInputVersion = f.view.playerRulesVersion;
+					g_rulesInputValid = true;
+				}
+				f.player = &g_rulesInput;
 				DrawModsTab(f);
 				f.player = nullptr;
 			}
@@ -670,17 +681,10 @@ namespace AdminWindow
 		DrawStatus(f);
 	}
 
-	void RenderForView(IModLoaderImGui* imgui, const AdminClient::View& view)
-	{
-		Frame f;
-		f.ui = imgui;
-		f.view = view;
-		DrawStatus(f);
-	}
-
 	void Init(IPluginSelf* self)
 	{
 		g_self = self;
+		g_rulesInputValid = false;
 		if (!self->hooks || !self->hooks->UI) return;
 
 		self->config->InitializeFromSchema(self, &ServerUtilityClientConfig::SCHEMA);

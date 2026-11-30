@@ -1115,6 +1115,62 @@ int main()
 		CHECK(r.View().havePlayerRules && r.View().playerRules.mods.size() == 2);
 	}
 
+	// A newer complete reply replaces the list; a half-finished one leaves the list on show.
+	{
+		Rig r;
+		r.Ready();
+		r.Feed(Welcome(kRoleNone));
+		PlayerRules first; first.message = "first";
+		first.mods.push_back({ "ModA", { { "a", "A", true } } });
+		first.mods.push_back({ "ModB", { { "b", "B", true } } });
+		for (const std::string& page : EncodePlayerRules(first)) r.FeedRaw(page);
+		AdminClient::View v = r.View();
+		CHECK(v.havePlayerRules && v.playerRules.message == "first" && v.playerRules.mods.size() == 2);
+		const uint32_t version1 = v.playerRulesVersion;
+
+		PlayerRules second; second.message = "second";
+		second.mods.push_back({ "ModC", { { "c", "C", false } } });
+		second.mods.push_back({ "ModD", { { "d", "D", true } } });
+		const std::vector<std::string> pages = EncodePlayerRules(second);
+		CHECK(pages.size() == 3);
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[1]);   // half-way: still the first list
+		v = r.View();
+		CHECK(v.playerRules.message == "first" && v.playerRules.mods.size() == 2 && v.playerRulesVersion == version1);
+		r.FeedRaw(pages[2]);
+		v = r.View();
+		CHECK(v.playerRules.message == "second" && v.playerRules.mods.size() == 2 && v.playerRules.mods[0].plugin == "ModC"
+			&& v.playerRulesVersion != version1);
+	}
+
+	// A broken assembly keeps the list on show, asks again once and then stops asking.
+	{
+		Rig r;
+		r.Ready();
+		r.Feed(Welcome(kRoleNone));
+		CHECK(r.Count(Tag::PlayerRulesReq) == 1);
+		PlayerRules good; good.message = "kept";
+		good.mods.push_back({ "ModA", { { "a", "A", true } } });
+		good.mods.push_back({ "ModB", { { "b", "B", true } } });
+		const std::vector<std::string> pages = EncodePlayerRules(good);
+		for (const std::string& page : pages) r.FeedRaw(page);
+		CHECK(r.View().playerRules.message == "kept");
+
+		r.Clear();
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);   // skips page 1: broken
+		CHECK(r.Count(Tag::PlayerRulesReq) == 1 && r.Sent().size() == 1);
+		CHECK(r.View().playerRules.message == "kept" && r.View().playerRules.mods.size() == 2);
+		r.FeedRaw(pages[1]);                         // the rest of the same reply arrives out of order
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);   // broken again
+		CHECK(r.Count(Tag::PlayerRulesReq) == 1 && r.Sent().size() == 1);   // no second re-request
+		CHECK(r.View().playerRules.message == "kept");
+
+		// A complete reply makes the next break worth one more re-request.
+		for (const std::string& page : pages) r.FeedRaw(page);
+		r.Clear();
+		r.FeedRaw(pages[0]); r.FeedRaw(pages[2]);
+		CHECK(r.Count(Tag::PlayerRulesReq) == 1);
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

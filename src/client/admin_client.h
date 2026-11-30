@@ -77,6 +77,7 @@ namespace AdminClient
 		bool pairPending = false;            // a pair message was sent and its answer is awaited
 		bool havePlayerRules = false;        // the server answered this player's rules request (NotAdmin only)
 		AdminWire::PlayerRules playerRules;  // this player's own result per feature, plus the host message
+		uint32_t playerRulesVersion = 0;     // climbs each time playerRules is replaced
 	};
 
 	class Client
@@ -116,6 +117,7 @@ namespace AdminClient
 		void HandleResult(const AdminWire::Message& m);
 		void RequestPlayerRules();
 		void HandlePlayerRules(const AdminWire::Message& m);
+		void AbortPlayerRules();
 		void ResetSession();
 		bool EncodeBatch(const std::vector<AdminWire::Op>& ops, uint32_t reqId, uint32_t base, std::string& out) const;
 		bool SaveSecret(const std::string& serverId, const std::string& address, const std::string& secretHex);
@@ -168,8 +170,10 @@ namespace AdminClient
 		bool rulesAssembling_ = false;
 		uint32_t rulesNext_ = 0, rulesParts_ = 0;      // the next expected part index and the total
 		AdminWire::PlayerRules rulesBuilding_;
+		bool rulesRetried_ = false;                    // one automatic re-request per broken assembly
 		bool havePlayerRules_ = false;
-		AdminWire::PlayerRules playerRules_;
+		AdminWire::PlayerRules playerRules_;           // the list on show; replaced only by a complete reply
+		uint32_t playerRulesVersion_ = 0;
 
 		std::vector<AdminWire::Op> staged_;
 		uint32_t stagedBase_ = 0;                      // revision the staged ops were made on

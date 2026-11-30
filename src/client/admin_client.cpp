@@ -269,8 +269,10 @@ namespace AdminClient
 		rulesAssembling_ = false;
 		rulesNext_ = rulesParts_ = 0;
 		rulesBuilding_ = PlayerRules();
+		rulesRetried_ = false;
 		havePlayerRules_ = false;
 		playerRules_ = PlayerRules();
+		++playerRulesVersion_;
 	}
 
 	void Client::OnServerReady()
@@ -327,6 +329,7 @@ namespace AdminClient
 		out.pairPending = !pendingSecret_.empty();
 		out.havePlayerRules = havePlayerRules_;
 		out.playerRules = playerRules_;
+		out.playerRulesVersion = playerRulesVersion_;
 	}
 
 	void Client::OnPacket(const uint8_t* data, size_t size)
@@ -434,8 +437,9 @@ namespace AdminClient
 
 	void Client::HandlePlayerRules(const Message& m)
 	{
-		// Only the answer to our own request, in order; anything else is dropped and the old line stays.
-		if (!rulesRequested_ || status_ != Status::NotAdmin || havePlayerRules_) return;
+		// Only after our own request. A reply (the first, or a later push after a change) is built apart
+		// from the list on show, which is replaced only when every part has arrived.
+		if (!rulesRequested_ || status_ != Status::NotAdmin) return;
 		if (m.part == 0)
 		{
 			rulesBuilding_ = PlayerRules();
@@ -446,8 +450,7 @@ namespace AdminClient
 		}
 		if (!rulesAssembling_ || m.part != rulesNext_ || m.parts != rulesParts_)
 		{
-			rulesAssembling_ = false;
-			rulesBuilding_ = PlayerRules();
+			AbortPlayerRules();
 			return;
 		}
 		if (!m.rulesMod.features.empty())
@@ -465,7 +468,21 @@ namespace AdminClient
 			playerRules_ = std::move(rulesBuilding_);
 			rulesBuilding_ = PlayerRules();
 			havePlayerRules_ = true;
+			rulesRetried_ = false;
+			++playerRulesVersion_;
 		}
+	}
+
+	void Client::AbortPlayerRules()
+	{
+		// The list on show stays. One re-request, like a broken snapshot, then nothing more.
+		rulesAssembling_ = false;
+		rulesBuilding_ = PlayerRules();
+		if (rulesRetried_) return;
+		rulesRetried_ = true;
+		Message m;
+		m.tag = Tag::PlayerRulesReq;
+		Send(m);
 	}
 
 	void Client::AbortSnapshot()

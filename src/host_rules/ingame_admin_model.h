@@ -152,9 +152,11 @@ namespace InGameAdminModel
 
 		// A change was made (from any front end): the `changed` message for every
 		// connection that is proven and whose ID still has the Admin flag.
-		// A change was made, so OnChanged also marks every connection that asked for its rules
-		// (rules, players or mods sections). NoteRulesChanged marks them for a change that does not come
-		// through OnChanged: the whole set (conn 0) or one connection whose own flags or report changed.
+		// OnChanged also marks every connection that asked for its rules (rules, players or mods sections).
+		std::vector<Out> OnChanged(const std::string& sections, uint32_t revision);
+
+		// NoteRulesChanged marks them for a change that does not come through OnChanged: the whole set
+		// (conn 0) or one connection whose own flags or report changed.
 		// Any thread. Nothing is sent until TakeRulesPushes.
 		void NoteRulesChanged(ConnId conn = 0);
 
