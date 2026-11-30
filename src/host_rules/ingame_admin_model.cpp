@@ -74,9 +74,9 @@ namespace InGameAdminModel
 		// The features this player's loader reported, in the catalog's order; a reported one the
 		// catalog lacks follows in report order. What is resolved is the plugin and id as the
 		// player's loader reported them (that is what it enforces on); the catalog gives only the label.
-		std::map<std::string, const KnownFeatures::Report*> reported;   // lower-cased "plugin.id"
-		for (const KnownFeatures::Report& r : ownReport)
-			reported.emplace(Lower(r.plugin) + "." + Lower(r.id), &r);
+		// A report is one row per exact plugin and id, as enforcement matches them; the catalog is
+		// matched without case, for the label only.
+		const auto exactKey = [](const KnownFeatures::Report& r) { return r.plugin + '\n' + r.id; };
 		std::vector<KnownFeatures::Entry> own;
 		std::set<std::string> listed;
 		auto add = [&](const KnownFeatures::Report& r, const std::string& catalogTitle)
@@ -90,12 +90,12 @@ namespace InGameAdminModel
 		for (const KnownFeatures::Entry& e : catalog)
 		{
 			const std::string key = Lower(e.plugin) + "." + Lower(e.id);
-			const auto it = reported.find(key);
-			if (it != reported.end() && listed.insert(key).second)
-				add(*it->second, e.title);
+			for (const KnownFeatures::Report& r : ownReport)
+				if (Lower(r.plugin) + "." + Lower(r.id) == key && listed.insert(exactKey(r)).second)
+					add(r, e.title);
 		}
 		for (const KnownFeatures::Report& r : ownReport)
-			if (listed.insert(Lower(r.plugin) + "." + Lower(r.id)).second)
+			if (listed.insert(exactKey(r)).second)
 				add(r, std::string());
 
 		const std::vector<ModGroup> groups = GroupByMod(own);
@@ -138,6 +138,12 @@ namespace InGameAdminModel
 	bool Server::CanProve(const std::string& id) const
 	{
 		return (env_.isAdmin && env_.isAdmin(id)) || (env_.canProve && env_.canProve(id));
+	}
+
+	void Server::GoSilentLocked(Conn& c)
+	{
+		c.silent = true;
+		c.rulesDirty = c.askedRules;   // it asked before: the list may be stale, push the current one
 	}
 
 	void Server::SetProvenLocked(Conn& c, bool proven)
@@ -497,7 +503,7 @@ namespace InGameAdminModel
 			{
 				c.challenged = false;
 				SetProvenLocked(c, false);
-				c.silent = true;
+				GoSilentLocked(c);
 				out.push_back(Welcome(kRoleNone, 0));
 				return out;
 			}
@@ -528,8 +534,7 @@ namespace InGameAdminModel
 					SetProvenLocked(c, true);
 					if (!admin)
 					{
-						c.silent = true;   // proven for the rules flags only: no admin tool, nothing more to say
-						c.rulesDirty = c.askedRules;   // it asked before: the list may be stale, push the current one
+						GoSilentLocked(c);   // proven for the rules flags only: no admin tool, nothing more to say
 						out.push_back(Welcome(kRolePaired, 0));
 						return out;
 					}
@@ -624,8 +629,7 @@ namespace InGameAdminModel
 				if (env_.audit) env_.audit("[Admin] '" + who + "' paired");
 				if (!admin)
 				{
-					c.silent = true;   // paired for the rules flags only: no admin tool
-					c.rulesDirty = c.askedRules;   // it asked before: the list may be stale, push the current one
+					GoSilentLocked(c);   // paired for the rules flags only: no admin tool
 					out.push_back(Welcome(kRolePaired, 0));
 					return out;
 				}

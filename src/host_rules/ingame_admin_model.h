@@ -179,8 +179,8 @@ namespace InGameAdminModel
 			double      tokenTime  = 0;
 			bool        limitLogged = false;
 			// A silent connection's rules reply: it is answered once, then pushed when it changes.
-			// askedRules lasts the connection (a hello or a disconnect ends it), also through a
-			// challenge, so a connection that is silent again is pushed the current list.
+			// askedRules lasts until a disconnect or a hello on a connection that is not silent (a hello on a
+			// silent one is dropped), also through a challenge, so a connection that is silent again is pushed the current list.
 			bool        askedRules  = false;
 			bool        rulesDirty  = false;   // something changed since the last reply or push
 			size_t      rulesHash   = 0;       // of the last reply or push, so an equal one is not sent again
@@ -207,6 +207,7 @@ namespace InGameAdminModel
 		std::vector<std::string> RunOps(ConnId conn, const std::string& playerId, const std::string& name, const AdminWire::Message& m) const;
 		void UnproveIdLocked(const std::string& id);
 		void SetProvenLocked(Conn& c, bool proven);
+		void GoSilentLocked(Conn& c);   // silent again: a connection that asked is pushed the current list
 		bool CanProve(const std::string& id) const;
 		struct ProofWatch;   // calls env_.proofChanged when a method changed who is proven
 		void EraseClaimedLocked(const std::string& playerId);

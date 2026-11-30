@@ -1492,6 +1492,17 @@ static void PlayerRulesTests()
 			CHECK(t.mods[0].features[0].label == "fly" && !t.mods[0].features[0].allowed);
 		}
 
+		// Two reports that differ only in case are two rows, as enforcement keeps them apart.
+		{
+			RulesModel::Model fm;
+			CHECK(RulesModel::SetRule(fm, "Mod.fly", true, err));
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(fm, RulesModel::PlayerFlags(),
+				{ entry("Mod", "fly", "Flying") }, { report("Mod", "Fly"), report("Mod", "fly") });
+			CHECK(r.mods.size() == 1 && r.mods[0].features.size() == 2);
+			CHECK(r.mods[0].features[0].id == "Fly" && r.mods[0].features[1].id == "fly");
+			CHECK(!r.mods[0].features[1].allowed);
+		}
+
 		// The player's own Sections allowance reaches the result through the same flags the server reads.
 		{
 			RulesModel::PlayerFlags own;
@@ -1825,6 +1836,30 @@ static void PlayerRulesTests()
 		{
 			const auto outs = sg->TakeRulesPushes();
 			CHECK(pushed(outs, 4).empty());
+		}
+
+		// Back to silence through a refused pair: p6 asks, is challenged, the host changes a rule and
+		// removes the flag, and the pair is refused. The new state follows once, with no new request.
+		{
+			bool on = false;
+			IgaEnv he; he.path = path;
+			he.snapshot = [] { return IgaState(1, 1); };
+			he.playerRules = [&](uint64_t, const std::string&)
+			{
+				AdminWire::PlayerRules r;
+				r.mods.push_back({ "Mod", { { "off", "Off", on } } });
+				return r;
+			};
+			auto sh = MakeIga(he);
+			CHECK(IgaRole(IgaSend(*sh, 5, "p6", IgaHello())) == "none");
+			CHECK(!IgaRaw(*sh, 5, "p6", req).empty());
+			he.rulesFlagged = { "p6" };
+			CHECK(!challengeOf(sh->OnPlayersChanged(), 5).empty());
+			on = true;                        // the host changes a rule while it is challenged
+			he.rulesFlagged.clear();          // then removes the flag
+			CHECK(IgaRole(IgaSend(*sh, 5, "p6", IgaPair("", kSecretA))) == "none");
+			CHECK(pushed(sh->TakeRulesPushes(), 5) == "Mod.off=1");
+			CHECK(sh->TakeRulesPushes().empty());
 		}
 	}
 	std::filesystem::remove(path);
