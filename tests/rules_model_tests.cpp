@@ -2236,6 +2236,67 @@ int main()
 		CHECK(WordSplit::TakeWord(rest) == "a	b" && rest == "c");
 	}
 
+	// Console arguments as the loader splits them. Its tokenizer drops quotes, so a quoted name
+	// is one argument; a loader that kept them sends pieces that carry the quotes.
+	{
+		using WordSplit::Args;
+		size_t at = 0;
+		Args stripped = { "deny", "Best Builder.some_feature" };
+		CHECK(WordSplit::TakeArg(stripped, at) == "deny");
+		CHECK(WordSplit::TakeArg(stripped, at) == "Best Builder.some_feature" && at == 2);
+		CHECK(WordSplit::TakeArg(stripped, at).empty());
+
+		Args kept = { "deny", "\"Best", "Builder.some_feature\"", "extra" };
+		at = 0;
+		CHECK(WordSplit::TakeArg(kept, at) == "deny");
+		CHECK(WordSplit::TakeArg(kept, at) == "Best Builder.some_feature" && at == 3);
+		CHECK(WordSplit::TakeArg(kept, at) == "extra" && at == 4);
+
+		Args oneQuoted = { "\"Best Builder\".x" };
+		at = 0;
+		CHECK(WordSplit::TakeArg(oneQuoted, at) == "Best Builder.x");
+
+		Args single = { "allow", "RuptureTimer.*" };
+		at = 0;
+		CHECK(WordSplit::TakeArg(single, at) == "allow" && WordSplit::TakeArg(single, at) == "RuptureTimer.*");
+
+		// modmin: the version is the last word, with the name quoted or not.
+		std::string name, ver;
+		CHECK(WordSplit::NameAndLast({ "Best Builder", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
+		CHECK(WordSplit::NameAndLast({ "Best", "Builder", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
+		CHECK(WordSplit::NameAndLast({ "\"Best", "Builder\"", "1.2.0" }, 0, name, ver) && name == "Best Builder" && ver == "1.2.0");
+		CHECK(WordSplit::NameAndLast({ "RuptureTimer", "0.11.0" }, 0, name, ver) && name == "RuptureTimer" && ver == "0.11.0");
+		CHECK(!WordSplit::NameAndLast({ "RuptureTimer" }, 0, name, ver));
+		CHECK(!WordSplit::NameAndLast({}, 0, name, ver));
+
+		// player set: spaced section names stay one word for the flag parser; label= is kept as typed.
+		PlayerList::Entry e;
+		std::string err;
+		std::string flags = WordSplit::FlagsText({ "admin", "sections=Best Builder.x;Other.y", "label=Al the Admin" }, 0);
+		CHECK(flags == "admin sections=\"Best Builder.x;Other.y\" label=Al the Admin");
+		CHECK(PlayerList::ApplyFlags(e, flags, err));
+		CHECK(e.admin && e.sections.size() == 2 && e.sections[0] == "Best Builder.x" && e.label == "Al the Admin");
+		CHECK(WordSplit::FlagsText({ "sections=wave;save", "exemptrules" }, 0) == "sections=wave;save exemptrules");
+		CHECK(WordSplit::FlagsText({ "sections=\"Best", "Builder.x\"", "admin" }, 0) == "sections=\"Best Builder.x\" admin");
+		PlayerList::Entry kept2;
+		CHECK(PlayerList::ApplyFlags(kept2, WordSplit::FlagsText({ "sections=\"Best", "Builder.x\"", "admin" }, 0), err));
+		CHECK(kept2.admin && kept2.sections.size() == 1 && kept2.sections[0] == "Best Builder.x");
+		CHECK(WordSplit::FlagsText({ "label=a", "b", "c" }, 0) == "label=a b c");
+		CHECK(WordSplit::RestText({ "a", "b c" }, 0) == "a b c");
+
+		// A rule for a feature no remembered mod has warns; an empty catalog says so once.
+		KnownFeatures::Entry row;
+		row.plugin = "Best Builder";
+		row.id = "snap";
+		const std::vector<KnownFeatures::Entry> known = { row };
+		CHECK(RuleCheckNotice("Best Builder.snap", known).empty());
+		CHECK(RuleCheckNotice("best builder.*", known).empty());
+		CHECK(RuleCheckNotice("Best_Builder.*", known).find("Best_Builder.*") != std::string::npos);
+		CHECK(RuleCheckNotice("Best Builder.nope", known).find("no remembered feature matches") != std::string::npos);
+		const std::string none = RuleCheckNotice("Best_Builder.*", {});
+		CHECK(none.find("no mod features are remembered") != std::string::npos && none.find("Best_Builder") == std::string::npos);
+	}
+
 	// Per-player section keys: a mod name with a space is quoted in the flags and in the file.
 	{
 		PlayerList::Entry e;

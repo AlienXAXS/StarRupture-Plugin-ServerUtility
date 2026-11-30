@@ -139,7 +139,7 @@ namespace Ep_InventoryGive
 			return GiveItem(position, expectedName.c_str(), listed.id.c_str(), count, assetPath.c_str(), err,
 			                static_cast<int>(sizeof(err)));
 #else
-			return R"({"ok":false,"error":"SDK not available in this build"})";
+			return R"({"ok":false,"error":"Item giving needs a dedicated server."})";
 #endif
 		});
 

@@ -23,7 +23,6 @@ namespace Cmd_HostRules
 {
 	namespace
 	{
-		using CmdArgs::NextWord;
 		using IniFile::Lower;
 		using CmdArgs::ResolveId;
 
@@ -211,59 +210,63 @@ namespace Cmd_HostRules
 			return out;
 		}
 
-		std::string Handle(const std::string& args)
+		std::string Handle(const WordSplit::Args& args)
 		{
-			std::string rest = args;
-			const std::string sub = Lower(NextWord(rest));
+			size_t at = 0;
+			const std::string sub = Lower(WordSplit::TakeArg(args, at));
+			const bool more = at < args.size();
 
 			if (sub.empty() || sub == "list") return State();
 			if (sub == "reload")
 			{
 				const AdminOps::Result r = AdminOps::Run(AdminOps::Caller::FromRcon(), AdminOps::Op{ "rules.reload", {} });
 				if (!r.ok) return Error(r.text);
-				return "Host rules reloaded.\n" + State();
+				return "Host rules reloaded.
+" + State();
 			}
 			if (sub == "known") return Known();
 			if (sub == "who")
 			{
-				const std::string who = NextWord(rest);
+				const std::string who = WordSplit::TakeArg(args, at);
 				return who.empty() ? std::string(kUsage) : Who(who);
 			}
 
 			if (sub == "allow" || sub == "admins" || sub == "deny" || sub == "unset")
 			{
-				const std::string key = NextWord(rest);
-				if (key.empty() || !rest.empty()) return kUsage;
-				return Apply("rule.set", { key, sub });
+				const std::string key = WordSplit::TakeArg(args, at);
+				if (key.empty() || at < args.size()) return kUsage;
+				const std::string saved = Apply("rule.set", { key, sub });
+				if (sub == "unset" || saved.rfind("Error:", 0) == 0) return saved;
+				return saved + KnownFeatures::RuleCheckNotice(key, KnownFeatures::Snapshot());
 			}
 
 			if (sub == "default")
 			{
-				const std::string v = Lower(NextWord(rest));
-				if ((v != "allow" && v != "deny") || !rest.empty()) return kUsage;
+				const std::string v = Lower(WordSplit::TakeArg(args, at));
+				if ((v != "allow" && v != "deny") || at < args.size()) return kUsage;
 				return Apply("policy.default", { v });
 			}
 
 			if (sub == "message")
 			{
-				if (rest.empty()) return State();
-				return Apply("policy.message", { rest });
+				if (!more) return State();
+				return Apply("policy.message", { WordSplit::RestText(args, at) });
 			}
 
 			if (sub == "minversion")
 			{
-				if (rest.empty()) return State();
-				const std::string word = NextWord(rest);
-				if (!rest.empty()) return kUsage;
+				if (!more) return State();
+				const std::string word = WordSplit::TakeArg(args, at);
+				if (at < args.size()) return kUsage;
 				return Apply("min.loader", { word });
 			}
 
 			if (sub == "modmin")
 			{
-				if (rest.empty()) return State();
-				const std::string plugin = NextWord(rest);
-				const std::string v = NextWord(rest);
-				if (v.empty() || !rest.empty()) return kUsage;
+				if (!more) return State();
+				// The version is the last word; the mod name is what comes before it.
+				std::string plugin, v;
+				if (!WordSplit::NameAndLast(args, at, plugin, v)) return kUsage;
 				return Apply("min.mod", { plugin, v });
 			}
 

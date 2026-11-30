@@ -384,6 +384,14 @@ namespace KnownFeatures
 		return out;
 	}
 
+	std::string RuleCheckNotice(const std::string& ruleKey, const std::vector<Entry>& known)
+	{
+		if (known.empty())
+			return "  note: no mod features are remembered yet, so the rule could not be checked against the installed mods
+";
+		return UnmatchedWarnings(UnmatchedKeys({ ruleKey }, known), 1);
+	}
+
 	std::vector<std::string> UnmatchedKeys(const std::vector<std::string>& ruleKeys, const std::vector<Entry>& known)
 	{
 		std::vector<std::string> out;

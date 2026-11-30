@@ -39,7 +39,7 @@ namespace Cmd_Player
 			"<number> is the number `player ids` shows when the command runs: check the name in\n"
 			"the reply, or use the ID.\n";
 
-		using CmdArgs::NextWord;
+		using WordSplit::TakeArg;
 		using IniFile::Lower;
 		using CmdArgs::ResolveId;
 
@@ -92,10 +92,10 @@ namespace Cmd_Player
 			return AdminOps::Run(AdminOps::Caller::FromRcon(), AdminOps::Op{ op, std::move(args) });
 		}
 
-		std::string HandlePlayer(const std::string& args)
+		std::string HandlePlayer(const WordSplit::Args& args)
 		{
-			std::string rest = args;
-			const std::string sub = Lower(NextWord(rest));
+			size_t at = 0;
+			const std::string sub = Lower(TakeArg(args, at));
 
 			if (sub.empty() || sub == "list") return List();
 			if (sub == "ids") return Ids();
@@ -110,15 +110,15 @@ namespace Cmd_Player
 
 			if (sub == "set" || sub == "remove")
 			{
-				const std::string who = NextWord(rest);
-				if (who.empty() || (sub == "set" && rest.empty())) return kPlayerUsage;
+				const std::string who = TakeArg(args, at);
+				if (who.empty() || (sub == "set" && at >= args.size())) return kPlayerUsage;
 
 				std::string id, target;
 				if (!ResolveId(who, id, error, &target)) return Error(error);
 
 				if (sub == "set")
 				{
-					const AdminOps::Result r = Run("player.set", { id, rest });
+					const AdminOps::Result r = Run("player.set", { id, WordSplit::FlagsText(args, at) });
 					return r.ok ? Saved(id, target) : Error(r.text);
 				}
 				const AdminOps::Result r = Run("player.remove", { id });
@@ -129,10 +129,10 @@ namespace Cmd_Player
 			return kPlayerUsage;
 		}
 
-		std::string HandleAdmin(const std::string& args)
+		std::string HandleAdmin(const WordSplit::Args& args)
 		{
-			std::string rest = args;
-			const std::string sub = Lower(NextWord(rest));
+			size_t at = 0;
+			const std::string sub = Lower(TakeArg(args, at));
 
 			std::string error;
 			if (sub == "clear")
@@ -146,7 +146,7 @@ namespace Cmd_Player
 
 			if (sub == "pair" || sub == "unpair")
 			{
-				const std::string who = NextWord(rest);
+				const std::string who = TakeArg(args, at);
 				if (who.empty()) return kAdminUsage;
 
 				std::string id, target;
@@ -165,7 +165,7 @@ namespace Cmd_Player
 
 			if (sub == "add" || sub == "remove")
 			{
-				const std::string who = NextWord(rest);
+				const std::string who = TakeArg(args, at);
 				if (who.empty()) return kAdminUsage;
 
 				std::string id, target;
@@ -173,7 +173,8 @@ namespace Cmd_Player
 
 				if (sub == "add")
 				{
-					const std::string flags = rest.empty() ? "admin" : "admin label=" + rest;
+					const std::string label = WordSplit::RestText(args, at);
+					const std::string flags = label.empty() ? "admin" : "admin label=" + label;
 					const AdminOps::Result r = Run("player.set", { id, flags });
 					return r.ok ? Saved(id, target) : Error(r.text);
 				}

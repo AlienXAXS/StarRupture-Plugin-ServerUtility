@@ -146,6 +146,10 @@ namespace KnownFeatures
 	std::vector<std::string> UnmatchedKeys(const std::vector<std::string>& ruleKeys, const std::vector<Entry>& known);
 	// One warning line per unmatched key, at most `cap`, then "and N more".
 	std::string UnmatchedWarnings(const std::vector<std::string>& unmatched, size_t cap);
+	// What to tell the host after a rule is set: a warning when no remembered feature
+	// matches the key, one line saying so when nothing is remembered yet, else empty.
+	// A rule for a mod that is not installed yet is still valid, so this only informs.
+	std::string RuleCheckNotice(const std::string& ruleKey, const std::vector<Entry>& known);
 
 	// ---- the plugin's catalog ----
 	// Load the file once. An empty path keeps the catalog in memory only.

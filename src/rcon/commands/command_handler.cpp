@@ -40,6 +40,27 @@ namespace PluginCommands
 		}
 	}
 
+	// Runs a handler body and writes what it returns.
+	template <typename Body>
+	static void RunAndWrite(IPluginConsole* console, PluginConsoleSink sink, Body body)
+	{
+		std::string output;
+		try
+		{
+			output = body();
+		}
+		catch (const std::exception& ex)
+		{
+			output = std::string("Error: ") + ex.what();
+		}
+		catch (...)
+		{
+			output = "Error: unknown exception in command handler.";
+		}
+
+		WriteLines(console, sink, output);
+	}
+
 	static void Trampoline(const char* const* argv, int argc, PluginConsoleSink sink, void* userData)
 	{
 		IPluginConsole* console = GetConsole();
@@ -54,29 +75,29 @@ namespace PluginCommands
 			args += argv[i];
 		}
 
-		std::string output;
-		try
-		{
-			output = fn(args);
-		}
-		catch (const std::exception& ex)
-		{
-			output = std::string("Error: ") + ex.what();
-		}
-		catch (...)
-		{
-			output = "Error: unknown exception in command handler.";
-		}
-
-		WriteLines(console, sink, output);
+		RunAndWrite(console, sink, [&] { return fn(args); });
 	}
 
-	bool Register(const char* name, const char* aliases, const char* usage,
-	              const char* help, CommandFunc fn)
+	static void ArgvTrampoline(const char* const* argv, int argc, PluginConsoleSink sink, void* userData)
+	{
+		IPluginConsole* console = GetConsole();
+		ArgvFunc fn = reinterpret_cast<ArgvFunc>(userData);
+		if (!console || !fn)
+			return;
+
+		std::vector<std::string> args;
+		for (int i = 1; i < argc; ++i)
+			args.push_back(argv[i]);
+
+		RunAndWrite(console, sink, [&] { return fn(args); });
+	}
+
+	static bool RegisterWith(const char* name, const char* aliases, const char* usage, const char* help,
+	                         PluginConsoleHandler handler, void* userData)
 	{
 		IPluginConsole* console = GetConsole();
 		IPluginSelf* self = GetSelf();
-		if (!console || !self || !fn)
+		if (!console || !self || !userData)
 			return false;
 
 		PluginConsoleCommandDesc desc = {};
@@ -84,8 +105,8 @@ namespace PluginCommands
 		desc.aliases    = aliases;
 		desc.usage      = usage;
 		desc.help       = help;
-		desc.handler    = Trampoline;
-		desc.userData   = reinterpret_cast<void*>(fn);
+		desc.handler    = handler;
+		desc.userData   = userData;
 		desc.gameThread = true;
 
 		if (!console->RegisterCommand(self, &desc))
@@ -94,6 +115,18 @@ namespace PluginCommands
 			return false;
 		}
 		return true;
+	}
+
+	bool Register(const char* name, const char* aliases, const char* usage,
+	              const char* help, CommandFunc fn)
+	{
+		return RegisterWith(name, aliases, usage, help, Trampoline, reinterpret_cast<void*>(fn));
+	}
+
+	bool Register(const char* name, const char* aliases, const char* usage,
+	              const char* help, ArgvFunc fn)
+	{
+		return RegisterWith(name, aliases, usage, help, ArgvTrampoline, reinterpret_cast<void*>(fn));
 	}
 
 	void UnregisterAll()

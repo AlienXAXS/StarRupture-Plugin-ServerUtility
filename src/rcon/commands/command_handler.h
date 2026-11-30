@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 // ServerUtility's console commands, registered into the mod loader's own
 // command registry (IPluginConsole) instead of a table of our own.
@@ -18,6 +19,11 @@ namespace PluginCommands
 	// time; a line starting "Error:" is written as an error line.
 	using CommandFunc = std::string (*)(const std::string& args);
 
+	// The same, for a command that needs the words as the loader split them (a
+	// quoted name with a space is one of them). args holds the words after the
+	// command name.
+	using ArgvFunc = std::string (*)(const std::vector<std::string>& args);
+
 	// Add a command to the loader's registry. It always runs on the game
 	// thread. aliases is space-separated and may be null.
 	//
@@ -25,6 +31,8 @@ namespace PluginCommands
 	// logs) when the name or an alias is already taken.
 	bool Register(const char* name, const char* aliases, const char* usage,
 	              const char* help, CommandFunc fn);
+	bool Register(const char* name, const char* aliases, const char* usage,
+	              const char* help, ArgvFunc fn);
 
 	// Remove every command this plugin registered.
 	void UnregisterAll();
