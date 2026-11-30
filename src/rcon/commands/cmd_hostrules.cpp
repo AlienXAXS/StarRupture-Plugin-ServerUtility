@@ -42,20 +42,10 @@ namespace Cmd_HostRules
 
 		std::string Error(const std::string& text) { return "Error: " + text + "\n"; }
 
-		// An RCON packet holds 4096 bytes. A reply stays under kMaxReply: each line is cut
-		// to kMaxLine and a list stops with "... and M more" when the next line would not fit.
-		constexpr size_t kMaxReply       = 3800;
-		constexpr size_t kMaxLine        = 120;
+		using LineText::kMaxReply;
+		using LineText::AddLine;
+		using LineText::AddList;
 		constexpr size_t kMaxKnownListed = 10;   // unmatched-rule warnings
-
-		// Adds one line (cut to kMaxLine) when it fits under limit; false when it does not.
-		bool AddLine(std::string& out, const std::string& line, size_t limit = kMaxReply)
-		{
-			const std::string cut = LineText::Clip(LineText::OneLine(line), kMaxLine);
-			if (out.size() + cut.size() + 1 > limit) return false;
-			out += cut + "\n";
-			return true;
-		}
 
 		// The remembered catalog, each row with where it came from, and the rules
 		// that match none of it.
@@ -102,18 +92,8 @@ namespace Cmd_HostRules
 			return out;
 		}
 
-		// Lines of a list go in while they fit under limit; the rest are counted as "... and M more".
-		void AddList(std::string& out, const std::vector<std::string>& lines, size_t limit)
-		{
-			for (size_t i = 0; i < lines.size(); ++i)
-				if (!AddLine(out, lines[i], limit))
-				{
-					out += "  ... and " + std::to_string(lines.size() - i) + " more\n";
-					return;
-				}
-		}
-
-		std::string State()
+		// reserved: bytes of the reply that come after this text and must still fit (a notice).
+		std::string State(size_t reserved = 0)
 		{
 			const RulesModel::Model m = HostRules::Get();
 			std::string out;
@@ -127,9 +107,9 @@ namespace Cmd_HostRules
 			if (!HostRules::LoaderReceives())
 				AddLine(tail, "  This mod loader has no host rules support, so the rules are saved but not sent.");
 			AddLine(tail, std::string("  version minimums: ") + HostRules::MinimumsStatus());
-			const size_t limit = kMaxReply - tail.size() - 40;   // 40: the "... and M more" line
+			const size_t limit = LineText::ReplyRoom(reserved + tail.size() + 40);   // 40: the "... and M more" line
 
-			// Default rows are built in (admins only; plain deny under default=deny or a Plugin.*=deny); an exact rule above replaces one.
+			// Default rows are built in: admins, or deny where default=deny; a whole-mod allow or admins rule makes the row read admins (Plugin.*). An exact rule above replaces one.
 			const std::vector<RulesModel::DefaultRow> defaults = RulesModel::ActiveDefaultRows(m);
 			std::vector<std::string> rules;
 			for (const auto& r : m.rules) rules.push_back("  " + r.plugin + "." + r.id + " = " + (r.adminsOnly ? "admins" : r.deny ? "deny" : "allow"));
@@ -147,13 +127,19 @@ namespace Cmd_HostRules
 			return out + tail;
 		}
 
-		std::string Saved() { return "Saved.\n" + State(); }
+		// The notice is built first and its size comes off what State() may use, so a long
+		// list is what gets shortened and the notice is always shown.
+		std::string Saved(const std::string& notice = std::string())
+		{
+			const std::string head = "Saved.\n";
+			return head + State(head.size() + notice.size()) + notice;
+		}
 
 		// One op from RCON; the reply is Saved() or the error.
-		std::string Apply(const char* op, std::vector<std::string> args)
+		std::string Apply(const char* op, std::vector<std::string> args, const std::string& notice = std::string())
 		{
 			const AdminOps::Result r = AdminOps::Run(AdminOps::Caller::FromRcon(), AdminOps::Op{ op, std::move(args) });
-			return r.ok ? Saved() : Error(r.text);
+			return r.ok ? Saved(notice) : Error(r.text);
 		}
 
 		std::string Who(const std::string& arg)
@@ -234,14 +220,15 @@ namespace Cmd_HostRules
 			{
 				const std::string key = WordSplit::TakeArg(args, at);
 				if (key.empty() || at < args.size()) return kUsage;
-				const std::string saved = Apply("rule.set", { key, sub });
-				if (sub == "unset" || saved.rfind("Error:", 0) == 0) return saved;
-				std::string reply = saved;
-				std::istringstream notice(KnownFeatures::RuleCheckNotice(key, KnownFeatures::Snapshot()));
-				std::string line;
-				while (std::getline(notice, line))
-					if (!AddLine(reply, line, kMaxReply)) break;
-				return reply;
+				std::string notice;
+				if (sub != "unset")
+				{
+					std::istringstream lines(KnownFeatures::RuleCheckNotice(key, KnownFeatures::Snapshot()));
+					std::string line;
+					while (std::getline(lines, line))
+						if (!AddLine(notice, line)) break;
+				}
+				return Apply("rule.set", { key, sub }, notice);
 			}
 
 			if (sub == "default")

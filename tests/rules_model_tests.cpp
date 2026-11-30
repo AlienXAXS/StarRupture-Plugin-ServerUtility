@@ -2032,6 +2032,31 @@ int main()
 			CHECK(cut.size() <= 120 && (cut.size() - 3) % 3 == 0 && cut.compare(cut.size() - 3, 3, "...") == 0);
 		}
 
+		// A save reply with a full rule list: the notice is built first, its size comes off the
+		// room the list gets, so the list is shortened ("... and N more") and the notice stays.
+		{
+			const std::string notice = "  warning: no remembered feature matches the rule Some.thing\n";
+			const std::string head = "Saved.\n";
+			std::vector<std::string> rules;
+			for (int i = 0; i < 300; ++i) rules.push_back("  Plugin" + std::to_string(i) + ".feature_with_a_long_name = admins");
+
+			std::string list;
+			LineText::AddList(list, rules, LineText::ReplyRoom(head.size() + notice.size() + 40));
+			const std::string reply = head + list + notice;
+			CHECK(reply.size() <= LineText::kMaxReply);
+			CHECK(reply.size() >= LineText::kMaxReply - 200);   // the list used the room it had
+			CHECK(reply.compare(reply.size() - notice.size(), notice.size(), notice) == 0);
+			CHECK(list.find(" more\n") != std::string::npos);
+
+			// Without the reserve the list fills the reply and the notice no longer fits.
+			std::string full;
+			LineText::AddList(full, rules, LineText::kMaxReply - head.size());
+			CHECK(!LineText::AddLine(full, notice.substr(0, notice.size() - 1), LineText::kMaxReply - head.size()));
+
+			CHECK(LineText::ReplyRoom(100) == LineText::kMaxReply - 100);
+			CHECK(LineText::ReplyRoom(LineText::kMaxReply + 5) == 0);
+		}
+
 		// Merge: a new feature is added, the same one again is not a change, a new day is.
 		Catalog c;
 		CHECK(c.Merge(rep("BetterDrone", "drone-limits", "1.2.0", "", false, "Drone limits"), d1));

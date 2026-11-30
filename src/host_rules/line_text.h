@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 // Text that goes into a log line, an error or an RCON reply.
 namespace LineText
@@ -42,4 +43,32 @@ namespace LineText
 		while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
 		return s.substr(0, n) + "...";
 	}
+
+	// An RCON packet holds 4096 bytes. A reply stays under kMaxReply: each line is cut
+	// to kMaxLine and a list stops with "... and M more" when the next line would not fit.
+	constexpr size_t kMaxReply = 3800;
+	constexpr size_t kMaxLine  = 120;
+
+	// Adds one line (cut to kMaxLine) when it fits under limit; false when it does not.
+	inline bool AddLine(std::string& out, const std::string& line, size_t limit = kMaxReply)
+	{
+		const std::string cut = Clip(OneLine(line), kMaxLine);
+		if (out.size() + cut.size() + 1 > limit) return false;
+		out += cut + "\n";
+		return true;
+	}
+
+	// Lines of a list go in while they fit under limit; the rest are counted as "... and M more".
+	inline void AddList(std::string& out, const std::vector<std::string>& lines, size_t limit)
+	{
+		for (size_t i = 0; i < lines.size(); ++i)
+			if (!AddLine(out, lines[i], limit))
+			{
+				out += "  ... and " + std::to_string(lines.size() - i) + " more\n";
+				return;
+			}
+	}
+
+	// The room left under kMaxReply once reserved bytes (a notice that must be shown) are set aside.
+	inline size_t ReplyRoom(size_t reserved) { return reserved < kMaxReply ? kMaxReply - reserved : 0; }
 }
