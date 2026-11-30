@@ -2,3 +2,4 @@
 - The auto-profession patch that goes with Max Players now reads the Soldier value from the game's own data instead of a fixed number. If the game build has no such entry, the patch stays off and the log says so.
 - The RCON player list now uses the world the mod loader supplies, which stays right after a game update, and is refreshed on the game thread instead of a background thread.
 - New Server Admin window for managing the server from inside the game. It comes from the client file (ServerUtility-Client-*.zip), installed on the admin's own PC. Press F8 to open it (the ToggleKey setting in the [Window] section of ServerUtility.ini; Open=1 in the same section also opens it). To become an admin, run "admin pair <id>" in the server's RCON console, then enter the one-time code (good for 10 minutes) in the window and press Pair.
+- With ServerUtility installed, its window shows which mod features the server you're on lets you use. It's read-only.
