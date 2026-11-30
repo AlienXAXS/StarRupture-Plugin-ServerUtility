@@ -229,6 +229,40 @@ namespace InGameAdmin
 			return snap;
 		}
 
+		// Game thread. One connection's own result for every catalog feature, the way the rules
+		// built for that connection read it, plus the host message. Nothing else leaves the server.
+		AdminWire::PlayerRules BuildPlayerRules(ConnId conn, const std::string& playerId)
+		{
+			AdminWire::PlayerRules out;
+			ObjectRef<SDK::APlayerController> ref;
+			{
+				std::lock_guard<std::mutex> lk(g_mutex);
+				const auto it = std::find_if(g_conns.begin(), g_conns.end(), [&](const Connection& c) { return c.id == conn; });
+				if (it != g_conns.end()) ref = it->ref;
+			}
+			SDK::APlayerController* pc = ref.Get();
+			const RulesModel::Model model = HostRules::Get();
+			out.message = model.message;
+			if (!pc)
+				return out;
+			const RulesModel::PlayerFlags flags = HostRules::FlagsOf(pc, playerId);
+			std::vector<KnownFeatures::Entry> catalog = KnownFeatures::Snapshot();
+			std::vector<std::pair<std::string, std::string>> features;
+			for (const KnownFeatures::Entry& e : catalog)
+				features.emplace_back(e.plugin, e.id);
+			const std::vector<RulesModel::FeatureState> states = RulesModel::PlayerFeatureStates(model, flags, features);
+			for (size_t i = 0; i < states.size(); ++i)
+			{
+				if (out.mods.empty() || out.mods.back().plugin != catalog[i].plugin)
+				{
+					out.mods.emplace_back();
+					out.mods.back().plugin = catalog[i].plugin;
+				}
+				out.mods.back().features.push_back({ catalog[i].id, catalog[i].title.empty() ? catalog[i].id : catalog[i].title, states[i].allowed });
+			}
+			return out;
+		}
+
 		InGameAdminModel::OpsOutcome RunOps(const std::string& id, const std::string& name,
 		                                    const std::vector<AdminWire::Op>& wireOps, uint32_t baseRevision)
 		{
@@ -362,6 +396,7 @@ namespace InGameAdmin
 		env.storePath = StorePath();
 		env.snapshot  = &BuildSnapshot;
 		env.runOps    = &RunOps;
+		env.playerRules = &BuildPlayerRules;
 		env.catalogPush = [](const std::vector<std::string>& rows)
 		{
 			// The mods list only; the ops revision stays. A paced batch is many messages, so the
