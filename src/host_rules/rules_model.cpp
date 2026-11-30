@@ -446,6 +446,16 @@ namespace RulesModel
 		return ResolveBy(m, f, plugin, id).decision;
 	}
 
+	std::vector<FeatureState> PlayerFeatureStates(const Model& m, const PlayerFlags& f,
+		const std::vector<std::pair<std::string, std::string>>& features)
+	{
+		std::vector<FeatureState> out;
+		out.reserve(features.size());
+		for (const auto& feature : features)
+			out.push_back({ feature.first, feature.second, Resolve(m, f, feature.first, feature.second).allowed });
+		return out;
+	}
+
 	std::string VersionMinimumsText(const Model& m)
 	{
 		std::string t;

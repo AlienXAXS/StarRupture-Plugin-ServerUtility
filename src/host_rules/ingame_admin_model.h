@@ -63,6 +63,10 @@ namespace InGameAdminModel
 		// Game thread. Rows an admin client's mod loader declared (catalog.push); remembers
 		// them; the host announces a change with NoteCatalogChanged (the revision stays).
 		std::function<void(const std::vector<std::string>& rows)> catalogPush;
+		// Game thread. This connection's own rules: the host message and each feature's state as the
+		// server enforces it for this player. Asked only for a connection the server has answered
+		// "none" or "paired" (no admin tool); the model sends nothing of it to anyone else.
+		std::function<AdminWire::PlayerRules(ConnId conn, const std::string& playerId)> playerRules;
 	};
 
 	// A message for one connection.
@@ -152,6 +156,8 @@ namespace InGameAdminModel
 		bool RandomHex(size_t bytes, std::string& out);
 		bool MakeChallengeLocked(Conn& c, std::string& message);
 		std::string Welcome(const char* role, uint32_t revision) const;
+		// The reply to a player's rules request, outside the model lock.
+		std::vector<std::string> PlayerRulesMessages(ConnId conn, const std::string& playerId) const;
 		// snap-begin ... snap-end for a proven connection.
 		std::vector<std::string> SnapshotMessages(const std::string& sections) const;
 		std::vector<std::string> WithSnapshot(std::vector<std::string> out) const;

@@ -33,6 +33,7 @@ namespace
 		{ Tag::Challenge, "challenge" }, { Tag::Prove, "prove" }, { Tag::Pair, "pair" },
 		{ Tag::SnapDefault, "snap-default" }, { Tag::SnapAdmins, "snap-admins" },
 		{ Tag::SnapServer, "snap-server" },
+		{ Tag::PlayerRulesReq, "rules-req" }, { Tag::PlayerRules, "rules-own" },
 	};
 
 	const char* NameOf(Tag t)
@@ -180,6 +181,15 @@ bool Encode(const Message& m, std::string& out)
 		if (m.stackSize > static_cast<uint32_t>(kMaxStackSize)) return false;
 		h.push_back(Num(m.stackSize)); h.push_back(m.stackAvailable ? "1" : "0");
 		break;
+	case Tag::PlayerRulesReq: break;
+	case Tag::PlayerRules:
+		h.push_back(Num(m.part)); h.push_back(Num(m.parts)); h.push_back(CleanText(m.text, kMaxMessageText));
+		h.push_back(CleanText(m.rulesMod.plugin, kMaxName)); h.push_back(m.cont ? "1" : "0");
+		for (const PlayerFeature& f : m.rulesMod.features)
+		{
+			h.push_back(CleanText(f.id, kMaxName)); h.push_back(CleanText(f.label, kMaxLabel)); h.push_back(f.allowed ? "1" : "0");
+		}
+		break;
 	case Tag::SnapMod:
 		h.push_back(CleanText(m.mod.plugin, kMaxName)); h.push_back(CleanText(m.mod.version, kMaxName));
 		h.push_back(CleanText(m.mod.wire, kMaxName)); h.push_back(m.cont ? "1" : "0");
@@ -293,6 +303,31 @@ std::vector<std::string> EncodeSnapshot(const Snapshot& s)
 	return out;
 }
 
+std::vector<std::string> EncodePlayerRules(const PlayerRules& r)
+{
+	// The index and total are patched in once the page count is known; the placeholders are as
+	// wide as the longest value so the patch never makes a message longer.
+	const std::string pad(3, '0');
+	std::vector<std::string> out;
+	out.push_back(Join(Fields{ NameOf(Tag::PlayerRules), Num(kProtocol), pad, pad, CleanText(r.message, kMaxMessageText), "", "0" }));
+	for (const PlayerRulesMod& mod : r.mods)
+	{
+		if (mod.features.empty()) continue;
+		std::vector<Fields> items;
+		for (const PlayerFeature& f : mod.features)
+			items.push_back({ CleanText(f.id, kMaxName), CleanText(f.label, kMaxLabel), f.allowed ? "1" : "0" });
+		Pack(out, Fields{ NameOf(Tag::PlayerRules), Num(kProtocol), pad, pad, "", CleanText(mod.plugin, kMaxName), "0" }, 6, items, false);
+	}
+	for (size_t i = 0; i < out.size(); ++i)
+	{
+		Fields f = Split(out[i], kUS);
+		f[2] = Num(static_cast<uint32_t>(i));
+		f[3] = Num(static_cast<uint32_t>(out.size()));
+		out[i] = Join(f);
+	}
+	return out;
+}
+
 Decoded Decode(const std::string& data, Message& out)
 {
 	out = Message();
@@ -362,6 +397,18 @@ Decoded Decode(const std::string& data, Message& out)
 	case Tag::SnapServer:
 		ok = n == 4 && ParseNum(f[2], m.stackSize) && m.stackSize <= static_cast<uint32_t>(kMaxStackSize)
 			&& ParseBool(f[3], m.stackAvailable);
+		break;
+	case Tag::PlayerRulesReq: ok = n == 2; break;
+	case Tag::PlayerRules:
+		ok = n >= 7 && (n - 7) % 3 == 0 && ParseNum(f[2], m.part) && ParseNum(f[3], m.parts)
+			&& m.parts >= 1 && m.parts <= kMaxPlayerRulesParts && m.part < m.parts && ParseBool(f[6], m.cont);
+		m.text = f[4]; m.rulesMod.plugin = f[5];
+		for (size_t i = 7; ok && i + 2 < n; i += 3)
+		{
+			bool allowed = false;
+			if (f[i].empty() || f[5].empty() || !ParseBool(f[i + 2], allowed)) ok = false;
+			else m.rulesMod.features.push_back({ f[i], f[i + 1], allowed });
+		}
 		break;
 	case Tag::SnapMod:
 		ok = n >= 6 && n % 2 == 0 && !f[2].empty() && ParseBool(f[5], m.cont);

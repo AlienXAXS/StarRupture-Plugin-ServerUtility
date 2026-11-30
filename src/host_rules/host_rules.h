@@ -41,6 +41,9 @@ namespace HostRules
 
 	bool Reload(std::string& error);
 	RulesModel::Model Get();
+	// Game thread. The flags this connection's rules are built from (what ApplyRulesNow uses, before
+	// the join hold): its list entry, when it proved its pairing secret as this ID.
+	RulesModel::PlayerFlags FlagsOf(void* playerController, const std::string& id);
 
 	bool Commit(const RulesModel::Model& next, std::string& error);
 

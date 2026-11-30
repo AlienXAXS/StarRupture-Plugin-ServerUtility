@@ -77,6 +77,12 @@ namespace RulesModel
 	struct Decision { bool allowed = false; const char* why = ""; };
 	Decision Resolve(const Model& m, const PlayerFlags& f, const std::string& plugin, const std::string& id);
 
+	// One catalog feature and whether this player may use it: Resolve for each, in the order given.
+	// Nothing about why (the rule that decided stays on the server).
+	struct FeatureState { std::string plugin, id; bool allowed = false; };
+	std::vector<FeatureState> PlayerFeatureStates(const Model& m, const PlayerFlags& f,
+		const std::vector<std::pair<std::string, std::string>>& features);
+
 	// What SetVersionMinimums takes: loader=version first (when set), then one
 	// Plugin=version line per mod minimum. Empty when every minimum is off.
 	std::string VersionMinimumsText(const Model& m);

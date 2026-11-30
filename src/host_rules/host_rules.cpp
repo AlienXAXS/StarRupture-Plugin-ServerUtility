@@ -110,6 +110,19 @@ namespace
 		return hooks && hooks->Engine && hooks->Engine->IsGameThread();
 	}
 
+	// Game thread. The flags one connection's rules are built from: its list entry, applied only when
+	// it proved the pairing secret as this ID (an ID alone is not proof). No join hold is applied.
+	RulesModel::PlayerFlags ConnectionFlags(void* playerController, const std::string& id,
+		PlayerList::Entry& entry, bool& listed, bool& proven)
+	{
+		RulesModel::PlayerFlags flags;
+		listed = PlayerList::Find(id, entry);
+		proven = listed && entry.NeedsProof() && InGameAdmin::IsProven(playerController, id);
+		if (listed && entry.NeedsProof())
+			flags = RulesModel::FlagsFor(entry.admin, entry.exemptRules, entry.sections, proven);
+		return flags;
+	}
+
 	// A player's own rules are sent when a flag in the player list changes what
 	// they get. The loader keeps that set until the player leaves or it is cleared.
 	//
@@ -124,12 +137,9 @@ namespace
 
 		// An ID alone is not proof: another player can claim it. The flags that loosen a rule
 		// apply only to a connection that proved the pairing secret as this ID.
-		RulesModel::PlayerFlags flags;
 		PlayerList::Entry entry;
-		const bool listed = PlayerList::Find(id, entry);
-		const bool proven = listed && entry.NeedsProof() && InGameAdmin::IsProven(playerController, id);
-		if (listed && entry.NeedsProof())
-			flags = RulesModel::FlagsFor(entry.admin, entry.exemptRules, entry.sections, proven);
+		bool listed = false, proven = false;
+		RulesModel::PlayerFlags flags = ConnectionFlags(playerController, id, entry, listed, proven);
 
 		// A listed admin whose check is pending, within the join hold, gets the admin's set
 		// (see RulesModel::JoinHolds). When the hold is over, whatever the reason, it is dropped.
@@ -640,6 +650,13 @@ namespace HostRules
 			return false;
 		PushNow(nullptr);
 		return true;
+	}
+
+	RulesModel::PlayerFlags FlagsOf(void* playerController, const std::string& id)
+	{
+		PlayerList::Entry entry;
+		bool listed = false, proven = false;
+		return ConnectionFlags(playerController, id, entry, listed, proven);
 	}
 
 	RulesModel::Model Get()

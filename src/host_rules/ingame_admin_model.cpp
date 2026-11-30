@@ -308,6 +308,7 @@ namespace InGameAdminModel
 		const uint32_t revision = env_.revision ? env_.revision() : 0;
 		const std::string who = name.empty() ? playerId : name;
 
+		const bool rulesReq = decoded == Decoded::Ok && m.tag == Tag::PlayerRulesReq;
 		{
 			std::unique_lock<std::mutex> lk(mutex_);
 			Conn& c = conns_[conn];
@@ -323,7 +324,8 @@ namespace InGameAdminModel
 			}
 			if (c.proven && !eligible)
 				SetProvenLocked(c, false);
-			if (c.silent)
+			// A silent connection hears nothing, except the answer to its one request for its own rules.
+			if (c.silent && !rulesReq)
 				return out;
 
 			// Every decoded message takes tokens: one, or one per op in an ops message.
@@ -352,6 +354,14 @@ namespace InGameAdminModel
 				if (m.tag == Tag::Hello)
 					out.push_back(Welcome(kRoleUpdate, 0));
 				return out;
+			}
+
+			// Only a silent connection (told "none" or "paired") gets here with a rules request, and
+			// the rate limiter above has already taken its token.
+			if (c.silent)
+			{
+				lk.unlock();
+				return PlayerRulesMessages(conn, playerId);
 			}
 
 			if (m.tag == Tag::Hello)
@@ -525,6 +535,13 @@ namespace InGameAdminModel
 		if (m.tag == Tag::Ops && !m.ops.empty() && m.ops.front().name == "catalog.push")
 			return CatalogPush(conn, m);
 		return RunOps(conn, playerId, who, m);
+	}
+
+	std::vector<std::string> Server::PlayerRulesMessages(ConnId conn, const std::string& playerId) const
+	{
+		if (!env_.playerRules)
+			return {};
+		return AdminWire::EncodePlayerRules(env_.playerRules(conn, playerId));
 	}
 
 	std::vector<std::string> Server::WithSnapshot(std::vector<std::string> out) const

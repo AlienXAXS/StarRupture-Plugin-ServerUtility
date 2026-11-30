@@ -40,7 +40,9 @@ namespace AdminWire
 		Challenge, Prove, Pair,
 		SnapDefault,  // after Pair: the enum is append-only
 		SnapAdmins,   // after SnapDefault
-		SnapServer    // after SnapAdmins
+		SnapServer,   // after SnapAdmins
+		PlayerRulesReq,  // after SnapServer: a player asks for their own rules (no admin needed)
+		PlayerRules      // after PlayerRulesReq: the answer, paged like a snapshot
 	};
 
 	// Welcome roles, result statuses, section names.
@@ -60,6 +62,18 @@ namespace AdminWire
 	struct Feature   { std::string id, label; };
 	struct ModInfo   { std::string plugin, version, wire; std::vector<Feature> features; };
 	struct PlayerMod { std::string name, version; };
+	// One player's own result for one feature, as the server enforces it for that player.
+	struct PlayerFeature { std::string id, label; bool allowed = false; };
+	struct PlayerRulesMod { std::string plugin; std::vector<PlayerFeature> features; };
+	// The reply to PlayerRulesReq: the host message and each feature's state for the asking player.
+	// It carries no rule keys, no other players and no minimum versions.
+	struct PlayerRules
+	{
+		std::string message;
+		std::vector<PlayerRulesMod> mods;
+	};
+	constexpr uint32_t kMaxPlayerRulesParts = 256;   // a client drops a reply with more parts
+
 	struct PlayerInfo
 	{
 		std::string id, name, flags;   // flags: the player list flags text ("admin -exemptversion ...")
@@ -100,6 +114,7 @@ namespace AdminWire
 	//   SnapBegin: revision, sections   SnapPolicy: defaultPolicy, text
 	//   SnapRule: rules   SnapMin: mins   SnapDefault: keys   SnapAdmins: keys   SnapMod: mod, cont   SnapPlayer: player, cont
 	//   SnapServer: stackSize, stackAvailable
+	//   PlayerRules: part, parts, text (the host message, part 0 only), rulesMod, cont
 	//   SnapEnd: revision, counts      Ops: requestId, baseRevision, ops
 	//   Result: requestId, status, text, revision
 	//   Challenge: serverId, nonce (hex)   Prove: proof (64 hex, or empty)   Pair: code (empty or 8 chars), secret (64 hex)
@@ -119,6 +134,8 @@ namespace AdminWire
 		std::vector<Op> ops;
 		uint32_t stackSize = 0;          // SnapServer
 		bool stackAvailable = false;     // SnapServer
+		uint32_t part = 0, parts = 0;    // PlayerRules: this message's index and the message count
+		PlayerRulesMod rulesMod;         // PlayerRules: one mod's features (or the rest of them, when cont)
 	};
 
 	enum class Decoded { Ok, Garbage, WrongProtocol };
@@ -131,6 +148,11 @@ namespace AdminWire
 	// snap-player*, snap-end. Every message is under kMaxMessage. snap-server (when
 	// Snapshot::stackSize >= 0) follows snap-admins and is left out of a mods-only snapshot.
 	std::vector<std::string> EncodeSnapshot(const Snapshot& s);
+
+	// Encode a PlayerRules reply as part 0 (the host message) followed by each mod's
+	// features, paged so every message is under kMaxMessage. A mod that does not fit one
+	// message continues in the next with cont set. Every message carries its index and the total.
+	std::vector<std::string> EncodePlayerRules(const PlayerRules& r);
 
 	// Decode. On anything but Ok the output is left empty (WrongProtocol sets only the tag
 	// when the tag is known). Never throws, never reads out of range.
