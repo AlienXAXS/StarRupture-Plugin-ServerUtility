@@ -713,6 +713,17 @@ namespace HostRules
 		return g_minStatus;
 	}
 
+	FeaturesState ClientFeaturesOf(SDK::APlayerController* playerController, std::string& text)
+	{
+		auto* hooks = GetHooks();
+		IPluginHostRules* api = hooks ? hooks->HostRules : nullptr;
+		if (!api)
+			return FeaturesState::NoLoaderSupport;
+		if (!playerController || !OnGameThread())
+			return FeaturesState::NotConnected;
+		return ReadFeatures(api, playerController, text) ? FeaturesState::Ok : FeaturesState::NoReport;
+	}
+
 	FeaturesState ClientFeatures(const std::string& playerId, std::string& text)
 	{
 		auto* hooks = GetHooks();
@@ -729,7 +740,7 @@ namespace HostRules
 			if (IdOf(controllers[i]) != playerId)
 				continue;
 
-			return ReadFeatures(api, controllers[i], text) ? FeaturesState::Ok : FeaturesState::NoReport;
+			return ClientFeaturesOf(controllers[i], text);
 		}
 		return FeaturesState::NotConnected;
 	}

@@ -44,13 +44,13 @@ namespace InGameAdminModel
 	std::vector<ModGroup> GroupByMod(const std::vector<KnownFeatures::Entry>& catalog)
 	{
 		std::vector<ModGroup> groups;
-		std::map<std::string, size_t> at;   // lower-cased plugin -> index in groups
+		std::map<std::string, size_t> at;   // plugin, as spelled -> index in groups
 		for (const KnownFeatures::Entry& e : catalog)
 		{
-			const auto it = at.find(Lower(e.plugin));
+			const auto it = at.find(e.plugin);
 			if (it == at.end())
 			{
-				at[Lower(e.plugin)] = groups.size();
+				at[e.plugin] = groups.size();
 				groups.push_back({ e.plugin, { e } });
 			}
 			else
@@ -72,27 +72,31 @@ namespace InGameAdminModel
 		out.message = model.message;
 
 		// The features this player's loader reported, in the catalog's order; a reported one the
-		// catalog lacks follows in report order.
-		std::set<std::string> reported;   // lower-cased "plugin.id"
+		// catalog lacks follows in report order. What is resolved is the plugin and id as the
+		// player's loader reported them (that is what it enforces on); the catalog gives only the label.
+		std::map<std::string, const KnownFeatures::Report*> reported;   // lower-cased "plugin.id"
 		for (const KnownFeatures::Report& r : ownReport)
-			reported.insert(Lower(r.plugin) + "." + Lower(r.id));
+			reported.emplace(Lower(r.plugin) + "." + Lower(r.id), &r);
 		std::vector<KnownFeatures::Entry> own;
 		std::set<std::string> listed;
+		auto add = [&](const KnownFeatures::Report& r, const std::string& catalogTitle)
+		{
+			KnownFeatures::Entry e;
+			e.plugin = r.plugin;
+			e.id     = r.id;
+			e.title  = catalogTitle.empty() ? r.title : catalogTitle;
+			own.push_back(e);
+		};
 		for (const KnownFeatures::Entry& e : catalog)
 		{
 			const std::string key = Lower(e.plugin) + "." + Lower(e.id);
-			if (reported.count(key) && listed.insert(key).second)
-				own.push_back(e);
+			const auto it = reported.find(key);
+			if (it != reported.end() && listed.insert(key).second)
+				add(*it->second, e.title);
 		}
 		for (const KnownFeatures::Report& r : ownReport)
 			if (listed.insert(Lower(r.plugin) + "." + Lower(r.id)).second)
-			{
-				KnownFeatures::Entry e;
-				e.plugin = r.plugin;
-				e.id     = r.id;
-				e.title  = r.title;
-				own.push_back(e);
-			}
+				add(r, std::string());
 
 		const std::vector<ModGroup> groups = GroupByMod(own);
 		std::vector<std::pair<std::string, std::string>> features;   // every group's rows, in group order
@@ -525,6 +529,7 @@ namespace InGameAdminModel
 					if (!admin)
 					{
 						c.silent = true;   // proven for the rules flags only: no admin tool, nothing more to say
+						c.rulesDirty = c.askedRules;   // it asked before: the list may be stale, push the current one
 						out.push_back(Welcome(kRolePaired, 0));
 						return out;
 					}
@@ -620,6 +625,7 @@ namespace InGameAdminModel
 				if (!admin)
 				{
 					c.silent = true;   // paired for the rules flags only: no admin tool
+					c.rulesDirty = c.askedRules;   // it asked before: the list may be stale, push the current one
 					out.push_back(Welcome(kRolePaired, 0));
 					return out;
 				}
@@ -657,7 +663,7 @@ namespace InGameAdminModel
 	{
 		std::lock_guard<std::mutex> lk(mutex_);
 		for (auto& kv : conns_)
-			if (kv.second.silent && kv.second.askedRules && (conn == 0 || kv.first == conn))
+			if (kv.second.silent && kv.second.askedRules && kv.first == conn)
 				kv.second.rulesDirty = true;
 	}
 
@@ -848,8 +854,8 @@ namespace InGameAdminModel
 			const bool want = std::binary_search(gainedAdmin.begin(), gainedAdmin.end(), c.id) ||
 			                  (!c.proven && std::binary_search(gainedProof.begin(), gainedProof.end(), c.id));
 			if (!want) continue;
-			c.silent = false;
-			c.askedRules = c.rulesDirty = false;
+			c.silent = false;   // askedRules stays: when it is silent again, the push needs no new request
+			c.rulesDirty = false;
 			std::string challenge;
 			if (MakeChallengeLocked(c, challenge))
 				out.push_back({ kv.first, challenge });
@@ -878,8 +884,8 @@ namespace InGameAdminModel
 		{
 			Conn& c = kv.second;
 			if (c.id != playerId || !c.silent) continue;
-			c.silent = false;
-			c.askedRules = c.rulesDirty = false;
+			c.silent = false;   // askedRules stays: when it is silent again, the push needs no new request
+			c.rulesDirty = false;
 			std::string challenge;
 			if (MakeChallengeLocked(c, challenge))
 				out.push_back({ kv.first, challenge });

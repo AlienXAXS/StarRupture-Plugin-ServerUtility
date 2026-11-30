@@ -67,6 +67,8 @@ namespace HostRules
 	// Game thread only. Text: "loader=<tag> interface=<n>", then one
 	// "<Plugin>.<id>=on|off" line per feature.
 	FeaturesState ClientFeatures(const std::string& playerId, std::string& text);
+	// The same for one controller, with no ID lookup: what that controller's own loader reported.
+	FeaturesState ClientFeaturesOf(SDK::APlayerController* playerController, std::string& text);
 
 	// A player's ID is "reported" while its loader's feature list is known.
 	bool WhoReported(const std::string& playerId, Reported& out);

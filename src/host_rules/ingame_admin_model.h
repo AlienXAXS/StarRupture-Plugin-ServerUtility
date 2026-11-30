@@ -73,9 +73,9 @@ namespace InGameAdminModel
 
 	// ---- what the player rules reply is made from (no game types: unit tested) ----
 
-	// The catalog rows of one mod. A mod is one group whatever the case of its name (the catalog is
-	// ordered by lower-cased plugin.id, so "Mod" and "MOD" can interleave): the first spelling seen
-	// names it, and the groups follow the order each mod first appears.
+	// The catalog rows of one mod, grouped by the exact plugin name (a different spelling is a
+	// different group, as the admin snapshot has always had it); the groups follow the order each
+	// plugin first appears.
 	struct ModGroup
 	{
 		std::string                        plugin;
@@ -87,8 +87,9 @@ namespace InGameAdminModel
 	std::string FeatureLabel(const KnownFeatures::Entry& e);
 
 	// One player's own rules reply: the host message, then each feature of the mods in the player's own
-	// loader report (ownReport) with whether this player may use it. A label and the order come from
-	// the catalog; a reported feature the catalog no longer holds follows, labelled by its report.
+	// loader report (ownReport) with whether this player may use it. The plugin and id are the ones
+	// the player's loader reported (it enforces on those); the label and the order come from the
+	// catalog, and a reported feature the catalog lacks follows, labelled by its report.
 	// Mods only other players reported are never listed. An empty report gives the message alone.
 	AdminWire::PlayerRules PlayerRulesFor(const RulesModel::Model& model, const RulesModel::PlayerFlags& flags,
 	                                      const std::vector<KnownFeatures::Entry>& catalog,
@@ -155,10 +156,9 @@ namespace InGameAdminModel
 		// OnChanged also marks every connection that asked for its rules (rules, players or mods sections).
 		std::vector<Out> OnChanged(const std::string& sections, uint32_t revision);
 
-		// NoteRulesChanged marks them for a change that does not come through OnChanged: the whole set
-		// (conn 0) or one connection whose own flags or report changed.
-		// Any thread. Nothing is sent until TakeRulesPushes.
-		void NoteRulesChanged(ConnId conn = 0);
+		// NoteRulesChanged marks one connection whose own flags or report changed, a change that does
+		// not come through OnChanged. Any thread. Nothing is sent until TakeRulesPushes.
+		void NoteRulesChanged(ConnId conn);
 
 		// Game thread, every tick: a fresh player rules reply for each marked connection (at most one
 		// per connection per tick), unless it equals the last one that connection was sent.
@@ -179,6 +179,8 @@ namespace InGameAdminModel
 			double      tokenTime  = 0;
 			bool        limitLogged = false;
 			// A silent connection's rules reply: it is answered once, then pushed when it changes.
+			// askedRules lasts the connection (a hello or a disconnect ends it), also through a
+			// challenge, so a connection that is silent again is pushed the current list.
 			bool        askedRules  = false;
 			bool        rulesDirty  = false;   // something changed since the last reply or push
 			size_t      rulesHash   = 0;       // of the last reply or push, so an equal one is not sent again

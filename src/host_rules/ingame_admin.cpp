@@ -215,8 +215,9 @@ namespace InGameAdmin
 			return snap;
 		}
 
-		// Game thread. One connection's own result for every catalog feature, the way the rules
-		// built for that connection read it, plus the host message. Nothing else leaves the server.
+		// Game thread. One connection's own result for each feature its own loader reported, the way
+		// the rules built for that connection read it, plus the host message. Nothing else leaves
+		// the server.
 		AdminWire::PlayerRules BuildPlayerRules(ConnId conn, const std::string& playerId)
 		{
 			AdminWire::PlayerRules out;
@@ -238,7 +239,7 @@ namespace InGameAdmin
 			const std::string& who = id.empty() ? playerId : id;
 			std::vector<KnownFeatures::Report> own;
 			std::string text;
-			if (HostRules::ClientFeatures(who, text) == HostRules::FeaturesState::Ok)
+			if (HostRules::ClientFeaturesOf(pc, text) == HostRules::FeaturesState::Ok)
 				own = KnownFeatures::ParseReportText(text, std::string());
 			return InGameAdminModel::PlayerRulesFor(model, HostRules::FlagsOf(pc, who), KnownFeatures::Snapshot(), own);
 		}

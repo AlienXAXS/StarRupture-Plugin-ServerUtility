@@ -1163,8 +1163,14 @@ int main()
 		r.FeedRaw(pages[1]);                         // the rest of the same reply arrives out of order
 		CHECK(r.Sent().empty() && r.View().playerRules.message == "kept");
 
-		for (const std::string& page : pages) r.FeedRaw(page);   // a later complete push still replaces it
-		CHECK(r.Sent().empty() && r.View().playerRules.message == "kept" && r.View().playerRules.mods.size() == 2);
+		// A later complete push, with other rows, replaces the list.
+		PlayerRules later; later.message = "newer";
+		later.mods.push_back({ "ModC", { { "c", "C", false } } });
+		for (const std::string& page : EncodePlayerRules(later)) r.FeedRaw(page);
+		const PlayerRules shown = r.View().playerRules;
+		CHECK(r.Sent().empty() && shown.message == "newer" && shown.mods.size() == 1);
+		CHECK(shown.mods.size() == 1 && shown.mods[0].plugin == "ModC" && shown.mods[0].features.size() == 1
+		      && !shown.mods[0].features[0].allowed);
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);

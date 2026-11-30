@@ -1460,16 +1460,36 @@ static void PlayerRulesTests()
 			CHECK(r.mods.size() == 1 && r.mods[0].plugin == "Mod" && r.mods[0].features.size() == 1 && r.mods[0].features[0].id == "off");
 		}
 
-		// "Mod" and "MOD" are one group, named by the first spelling in catalog order.
+		// "Mod" and "MOD" are two groups, as the admin snapshot has always had them, in the order each
+		// plugin first appears.
 		{
 			const std::vector<KnownFeatures::Entry> mixed =
 				{ entry("Mod", "a", "A"), entry("MOD", "b", "B"), entry("Mod", "c", "C"), entry("Other", "x", "X") };
 			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(pm, RulesModel::PlayerFlags(), mixed,
-				{ report("mod", "a"), report("Mod", "b"), report("MOD", "c"), report("Other", "x") });
-			CHECK(r.mods.size() == 2 && r.mods[0].plugin == "Mod" && r.mods[0].features.size() == 3);
-			CHECK(r.mods[0].features[0].id == "a" && r.mods[0].features[1].id == "b" && r.mods[0].features[2].id == "c");
+				{ report("Mod", "a"), report("MOD", "b"), report("Mod", "c"), report("Other", "x") });
+			CHECK(r.mods.size() == 3 && r.mods[0].plugin == "Mod" && r.mods[1].plugin == "MOD" && r.mods[2].plugin == "Other");
+			CHECK(r.mods[0].features.size() == 2 && r.mods[0].features[0].id == "a" && r.mods[0].features[1].id == "c");
+			CHECK(r.mods[1].features.size() == 1 && r.mods[1].features[0].id == "b");
+			// GroupByMod, which BuildSnapshot also uses: the same exact grouping.
 			const auto groups = InGameAdminModel::GroupByMod(mixed);
-			CHECK(groups.size() == 2 && groups[0].plugin == "Mod" && groups[0].rows.size() == 3);
+			CHECK(groups.size() == 3 && groups[0].plugin == "Mod" && groups[0].rows.size() == 2
+			      && groups[1].plugin == "MOD" && groups[1].rows.size() == 1 && groups[2].plugin == "Other");
+			CHECK(groups[0].rows[0].id == "a" && groups[0].rows[1].id == "c" && groups[1].rows[0].id == "b");
+		}
+
+		// The reported plugin and id are what is resolved (the player's loader enforces on them); the
+		// catalog gives only the label. A catalog "Mod.Fly", a report "Mod.fly" and a rule on "Mod.fly".
+		{
+			RulesModel::Model fm;
+			CHECK(RulesModel::SetRule(fm, "Mod.fly", true, err));
+			const AdminWire::PlayerRules r = InGameAdminModel::PlayerRulesFor(fm, RulesModel::PlayerFlags(),
+				{ entry("Mod", "Fly", "Flying") }, { report("Mod", "fly") });
+			CHECK(r.mods.size() == 1 && r.mods[0].features.size() == 1);
+			CHECK(r.mods[0].features[0].id == "fly" && r.mods[0].features[0].label == "Flying" && !r.mods[0].features[0].allowed);
+			// No catalog title: the reported id labels it.
+			const AdminWire::PlayerRules t = InGameAdminModel::PlayerRulesFor(fm, RulesModel::PlayerFlags(),
+				{ entry("Mod", "Fly", "") }, { report("Mod", "fly") });
+			CHECK(t.mods[0].features[0].label == "fly" && !t.mods[0].features[0].allowed);
 		}
 
 		// The player's own Sections allowance reaches the result through the same flags the server reads.
@@ -1675,7 +1695,6 @@ static void PlayerRulesTests()
 		note = "Note B";
 		sp->OnChanged("rules", 9);
 		sp->OnChanged("players", 10);
-		sp->NoteRulesChanged();
 		sp->NoteRulesChanged(1);
 		{
 			const auto outs = sp->TakeRulesPushes();
@@ -1702,7 +1721,8 @@ static void PlayerRulesTests()
 		sp->OnDisconnect(1);
 		CHECK(IgaRole(IgaSend(*sp, 1, "p9", IgaHello())) == "none");
 		note = "Note D";
-		sp->NoteRulesChanged();
+		sp->NoteRulesChanged(1);
+		sp->NoteRulesChanged(3);
 		{
 			const auto outs = sp->TakeRulesPushes();
 			int first = 0;
@@ -1712,8 +1732,100 @@ static void PlayerRulesTests()
 		}
 		sp->OnDisconnect(3);
 		note = "Note E";
-		sp->NoteRulesChanged();
+		sp->NoteRulesChanged(1);
+		sp->NoteRulesChanged(3);
 		CHECK(sp->TakeRulesPushes().empty());
+	}
+
+	// The full walk: told "none", asks, the host grants a Sections flag (challenge), the player pairs
+	// or proves and is "paired" again: the current list is pushed with no new request. A connection
+	// that becomes a proven admin gets no push.
+	{
+		bool granted = false;
+		IgaEnv ge; ge.path = path;
+		ge.snapshot = [] { return IgaState(1, 1); };
+		ge.playerRules = [&](uint64_t, const std::string&)
+		{
+			AdminWire::PlayerRules r;
+			r.message = "Walk";
+			r.mods.push_back({ "Mod", { { "off", "Off", granted } } });
+			return r;
+		};
+		auto sg = MakeIga(ge);
+		// "Mod.off=1|0" of what was pushed to one connection; empty when nothing was.
+		const auto pushed = [](const std::vector<InGameAdminModel::Out>& outs, uint64_t conn)
+		{
+			std::vector<std::string> raw;
+			for (const InGameAdminModel::Out& o : outs)
+				if (o.conn == conn) raw.push_back(o.data);
+			std::string text;
+			for (const AdminWire::Message& m : IgaDecode(raw))
+				for (const AdminWire::PlayerFeature& f : m.rulesMod.features)
+					text += m.rulesMod.plugin + "." + f.id + (f.allowed ? "=1" : "=0");
+			return text;
+		};
+		const auto challengeOf = [](const std::vector<InGameAdminModel::Out>& outs, uint64_t conn)
+		{
+			for (const InGameAdminModel::Out& o : outs)
+			{
+				AdminWire::Message m;
+				if (o.conn == conn && AdminWire::Decode(o.data, m) == AdminWire::Decoded::Ok && m.tag == Tag::Challenge)
+					return m.nonce;
+			}
+			return std::string();
+		};
+
+		// 1 and 2: players who ask while told "none". 4: the one who becomes an admin.
+		for (const auto& c : { std::make_pair(1, "p9"), std::make_pair(2, "p8"), std::make_pair(4, "p7") })
+		{
+			CHECK(IgaRole(IgaSend(*sg, c.first, c.second, IgaHello())) == "none");
+			CHECK(!IgaRaw(*sg, c.first, c.second, req).empty());
+		}
+		CHECK(sg->TakeRulesPushes().empty());
+
+		// The host grants flags to p9 and p8 and Admin to p7.
+		granted = true;
+		ge.rulesFlagged = { "p9", "p8" };
+		ge.admins = { "p7" };
+		const auto woke = sg->OnPlayersChanged();
+		const std::string n1 = challengeOf(woke, 1), n2 = challengeOf(woke, 2), n4 = challengeOf(woke, 4);
+		CHECK(!n1.empty() && !n2.empty() && !n4.empty());
+		CHECK(sg->TakeRulesPushes().empty());   // challenged, not silent: nothing is pushed yet
+
+		// p8 pairs with a code: paired again, and the current list follows with no new request.
+		std::string code, err;
+		CHECK(sg->IssueCode("p8", code, err));
+		CHECK(IgaRole(IgaSend(*sg, 2, "p8", IgaPair(code, kSecretA))) == "paired");
+		{
+			const auto outs = sg->TakeRulesPushes();
+			CHECK(pushed(outs, 2) == "Mod.off=1");
+			CHECK(pushed(outs, 1).empty() && pushed(outs, 4).empty());
+		}
+		CHECK(sg->TakeRulesPushes().empty());   // once
+
+		// p9 has a secret on file (another connection of the same player paired) and proves on conn 1.
+		CHECK(sg->IssueCode("p9", code, err));
+		CHECK(!IgaChallenge(*sg, 3, "p9").empty());
+		CHECK(IgaRole(IgaSend(*sg, 3, "p9", IgaPair(code, kSecretB))) == "paired");
+		CHECK(sg->TakeRulesPushes().empty());   // conn 3 never asked
+		AdminWire::Message pr; pr.tag = Tag::Prove;
+		AdminCrypto::MakeProof(kSecretB, n1, sg->ServerId(), pr.proof);
+		CHECK(IgaRole(IgaSend(*sg, 1, "p9", pr)) == "paired");
+		{
+			const auto outs = sg->TakeRulesPushes();
+			CHECK(pushed(outs, 1) == "Mod.off=1");
+			CHECK(pushed(outs, 3).empty());
+		}
+
+		// p7 becomes a proven admin: no rules push, now or on a later change.
+		CHECK(sg->IssueCode("p7", code, err));
+		const auto adminReply = IgaSend(*sg, 4, "p7", IgaPair(code, kSecretA));   // the welcome, then the snapshot
+		CHECK(!adminReply.empty() && adminReply[0].tag == Tag::Welcome && adminReply[0].role == "admin");
+		sg->OnChanged("rules", 9);
+		{
+			const auto outs = sg->TakeRulesPushes();
+			CHECK(pushed(outs, 4).empty());
+		}
 	}
 	std::filesystem::remove(path);
 }
