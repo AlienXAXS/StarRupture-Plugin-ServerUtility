@@ -1309,6 +1309,18 @@ static void PlantTests()
 		OpPlant::SetMultiplier("p1", 1);
 		CHECK(OpPlant::MultiplierFor("p1") == 1 && f.removes == 3);
 	}
+	// World end: every multiplier is cleared and the hook comes out once; a second call does nothing.
+	{
+		OpPlant::SetMultiplier("p1", 3);
+		OpPlant::SetMultiplier("p2", 2);
+		const int installs = f.installs, removes = f.removes;
+		OpPlant::Reset();
+		CHECK(OpPlant::MultiplierFor("p1") == 1 && OpPlant::MultiplierFor("p2") == 1);
+		CHECK(OpPlant::StateFields("p1") == Fields({ { "plant", "off" } }));
+		CHECK(f.installs == installs && f.removes == removes + 1);
+		OpPlant::Reset();
+		CHECK(f.removes == removes + 1);
+	}
 	// Range: 1 to 5 whole numbers, text 24 outside.
 	{
 		for (const char* bad : { "0", "6", "-1", "2.5", "100" })

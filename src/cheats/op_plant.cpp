@@ -58,6 +58,17 @@ namespace OpPlant
 		if (last && g_env.removeHook) g_env.removeHook();
 	}
 
+	void Reset()
+	{
+		bool wasOn;
+		{
+			std::lock_guard<std::mutex> hold(g_lock);
+			g_mult.clear();
+			wasOn = g_active.exchange(0, std::memory_order_acq_rel) > 0;
+		}
+		if (wasOn && g_env.removeHook) g_env.removeHook();
+	}
+
 	CheatDispatch::Fields StateFields(const std::string& playerId)
 	{
 		if (!g_env.available) return {};

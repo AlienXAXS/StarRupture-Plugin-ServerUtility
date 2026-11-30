@@ -220,6 +220,11 @@ namespace OpPlantGame
 		RemoveHook();
 	}
 
+	void OnWorldEnd()
+	{
+		OpPlant::Reset();
+	}
+
 	void Init()
 	{
 		CheatLedgerGame::RegisterAccessor(OpPlant::kFeature, OpPlant::kSlot, { &ReadSlot, &WriteSlot });

@@ -62,6 +62,10 @@ namespace OpPlant
 	// applied and when the entry is reverted (leave, deny, stop). Installs the hook when the first
 	// player goes above 1 and removes it when the last one goes back.
 	void SetMultiplier(const std::string& playerId, int mult);
+
+	// Clears every player's multiplier and removes the hook if it was in. The glue calls it when the
+	// world ends: the ledger drops its toggles then without telling OpPlant.
+	void Reset();
 }
 
 namespace PlantMath

@@ -13,6 +13,10 @@ namespace OpPlantGame
 	// From OnEngineShutdown and PluginShutdown: removes the hook. Safe twice.
 	void Shutdown();
 
+	// From the world-end callback, after CheatLedgerGame::OnWorldEnd: clears every player's
+	// multiplier and removes the hook. Game thread.
+	void OnWorldEnd();
+
 	// From PluginInit, after CheatLedgerGame::Init: gives OpPlant its game side.
 	void Init();
 }
