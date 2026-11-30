@@ -221,8 +221,7 @@ namespace Cmd_HostRules
 			{
 				const AdminOps::Result r = AdminOps::Run(AdminOps::Caller::FromRcon(), AdminOps::Op{ "rules.reload", {} });
 				if (!r.ok) return Error(r.text);
-				return "Host rules reloaded.
-" + State();
+				return "Host rules reloaded.\n" + State();
 			}
 			if (sub == "known") return Known();
 			if (sub == "who")
