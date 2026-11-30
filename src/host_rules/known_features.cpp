@@ -387,8 +387,7 @@ namespace KnownFeatures
 	std::string RuleCheckNotice(const std::string& ruleKey, const std::vector<Entry>& known)
 	{
 		if (known.empty())
-			return "  note: no mod features are remembered yet, so the rule could not be checked against the installed mods
-";
+			return "  note: no mod features are remembered yet, so the rule could not be checked against the installed mods\n";
 		return UnmatchedWarnings(UnmatchedKeys({ ruleKey }, known), 1);
 	}
 
