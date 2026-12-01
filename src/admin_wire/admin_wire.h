@@ -129,6 +129,7 @@ namespace AdminWire
 	{
 		std::string name;                // rule.set policy.default policy.message min.loader min.mod
 		std::vector<std::string> args;   // player.set player.remove player.kick catalog.push
+		                                 // setting.set: plugin, section, key, value (alone in its batch; the value up to kMaxSettingValue bytes)
 	};
 
 	// Number of arguments an op takes, or -1 for an unknown op.

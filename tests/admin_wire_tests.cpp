@@ -449,6 +449,190 @@ int main()
 		CHECK(EncodePlayerRules(many).size() == kMaxPlayerRulesParts);
 	}
 
+	// ---- plugin settings ----
+	{
+		const std::string US(1, kUS);
+
+		// settings-req and settings-end.
+		{ Message m; m.tag = Tag::SettingsReq; RoundTrip(m); }
+		{ Message m; m.tag = Tag::SettingsEnd; m.settingsCount = 12; Message o = RoundTrip(m); CHECK(o.settingsCount == 12); }
+		{ Message m; m.tag = Tag::SettingsBegin; m.settingsState = kSettingsOk; m.settingsCount = 3; m.settingsHash = 0x0123456789abcdefull;
+		  Message o = RoundTrip(m); CHECK(o.settingsState == "ok" && o.settingsCount == 3 && o.settingsHash == 0x0123456789abcdefull); }
+		{ Message m; m.tag = Tag::SettingsBegin; m.settingsState = kSettingsOld; Message o = RoundTrip(m); CHECK(o.settingsState == "old" && o.settingsCount == 0 && o.settingsHash == 0); }
+		{ std::string enc; Message m; m.tag = Tag::SettingsBegin; m.settingsState = "bogus"; CHECK(!Encode(m, enc)); }
+
+		// One row, every field and flag.
+		SettingRow full;
+		full.plugin = "BetterCheats"; full.section = "General"; full.key = "Speed"; full.type = "choice";
+		full.restart = true; full.readOnly = true;
+		full.min = "1"; full.max = "99"; full.defaultValue = "fast"; full.value = "slow";
+		full.choices = { "slow", "fast" }; full.description = "How fast it goes";
+		{ Message m; m.tag = Tag::Setting; m.setting = full; Message o = RoundTrip(m);
+		  const SettingRow& r = o.setting;
+		  CHECK(r.plugin == "BetterCheats" && r.section == "General" && r.key == "Speed" && r.type == "choice");
+		  CHECK(!r.secret && r.restart && r.readOnly && !r.hasValue && !r.isLong);
+		  CHECK(r.min == "1" && r.max == "99" && r.defaultValue == "fast" && r.value == "slow");
+		  CHECK(r.choices.size() == 2 && r.choices[0] == "slow" && r.choices[1] == "fast" && r.description == "How fast it goes"); }
+		{ SettingRow s = full; s.restart = false; s.readOnly = false; s.choices.clear(); s.min.clear(); s.max.clear(); s.section.clear();
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m);
+		  CHECK(!o.setting.restart && !o.setting.readOnly && o.setting.choices.empty() && o.setting.min.empty() && o.setting.section.empty()); }
+
+		// A secret never sends its value or default, only whether it is set.
+		{ SettingRow s = full; s.secret = true; s.hasValue = true; s.value = "TOPSECRET"; s.defaultValue = "ALSODEFAULT";
+		  Message m; m.tag = Tag::Setting; m.setting = s;
+		  std::string enc; CHECK(Encode(m, enc));
+		  CHECK(enc.find("TOPSECRET") == std::string::npos && enc.find("ALSODEFAULT") == std::string::npos);
+		  Message o; CHECK(Decode(enc, o) == Decoded::Ok);
+		  CHECK(o.setting.secret && o.setting.hasValue && o.setting.value.empty() && o.setting.defaultValue.empty() && !o.setting.isLong);
+		  s.hasValue = false; m.setting = s; CHECK(Encode(m, enc)); CHECK(Decode(enc, o) == Decoded::Ok && o.setting.secret && !o.setting.hasValue);
+		  // A hand-made row that carries a secret's value: the decoder drops it.
+		  std::string raw = std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "1" + US + "" + US + "" + US + "d" + US + "LEAK" + US + "" + US + "";
+		  CHECK(Decode(raw, o) == Decoded::Ok && o.setting.secret && o.setting.value.empty() && o.setting.defaultValue.empty()); }
+
+		// A value or default over 128 bytes is cut and the row is flagged long; exactly 128 is not.
+		{ SettingRow s = full; s.choices.clear(); s.value = std::string(128, 'v'); s.defaultValue = std::string(128, 'd');
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m);
+		  CHECK(!o.setting.isLong && o.setting.value.size() == 128 && o.setting.defaultValue.size() == 128); }
+		{ SettingRow s = full; s.choices.clear(); s.value = std::string(129, 'v');
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m);
+		  CHECK(o.setting.isLong && o.setting.value.size() == 128); }
+		{ SettingRow s = full; s.choices.clear(); s.defaultValue = std::string(200, 'd');
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m);
+		  CHECK(o.setting.isLong && o.setting.defaultValue.size() == 128); }
+		{ SettingRow s = full; s.choices = { std::string(100, 'a'), std::string(100, 'b') };
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(o.setting.isLong); }
+		{ SettingRow s = full; s.choices = { "a|b", "c" };
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(o.setting.isLong); }
+		{ SettingRow s = full; s.key = std::string(65, 'k');
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(o.setting.isLong && o.setting.key.size() == 64); }
+		{ SettingRow s = full; s.value = std::string("a") + kUS + "b";
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(o.setting.isLong && !HasSep(o.setting.value)); }
+		{ SettingRow s = full; s.description = std::string(500, 'x');
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(!o.setting.isLong && o.setting.description.size() == kMaxSettingDescription); }
+		{ SettingRow s = full; s.isLong = true;
+		  Message m; m.tag = Tag::Setting; m.setting = s; Message o = RoundTrip(m); CHECK(o.setting.isLong); }
+
+		// The worst row still fits one message.
+		{ SettingRow s; s.plugin = s.section = s.key = std::string(64, 'n'); s.type = "choice"; s.restart = s.readOnly = true;
+		  s.min = s.max = std::string(32, '9'); s.defaultValue = s.value = std::string(128, 'x');
+		  s.choices = { std::string(128, 'c') }; s.description = std::string(160, 'd');
+		  Message m; m.tag = Tag::Setting; m.setting = s; std::string enc; CHECK(Encode(m, enc) && enc.size() < kMaxMessage); }
+
+		// Bad rows and bad begin/end messages.
+		{
+			const std::string ok = std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "0" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "";
+			Message o;
+			CHECK(Decode(ok, o) == Decoded::Ok && o.setting.value == "v");
+			CHECK(Decode(ok + US + "x", o) == Decoded::Garbage);                                               // one column too many
+			CHECK(Decode(ok.substr(0, ok.size() - 1), o) == Decoded::Garbage);                                   // one column short
+			CHECK(Decode(std::string("setting") + US + "1" + US + "" + US + "S" + US + "K" + US + "string" + US + "0" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage); // no plugin
+			CHECK(Decode(std::string("setting") + US + "1" + US + "P" + US + "S" + US + "" + US + "string" + US + "0" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage); // no key
+			CHECK(Decode(std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "32" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage); // unknown flag
+			CHECK(Decode(std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "8" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage);  // has-value without secret
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff", o) == Decoded::Ok && o.settingsHash == 0xff);
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000FF", o) == Decoded::Garbage);   // upper case
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "ff", o) == Decoded::Garbage);                   // short hash
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "513" + US + "00000000000000ff", o) == Decoded::Garbage);   // too many rows
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "weird" + US + "0" + US + "00000000000000ff", o) == Decoded::Garbage);  // unknown state
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "old" + US + "1" + US + "00000000000000ff", o) == Decoded::Garbage);    // rows without ok
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2", o) == Decoded::Garbage);
+			CHECK(Decode(std::string("settings-end") + US + "1", o) == Decoded::Garbage);
+			CHECK(Decode(std::string("settings-end") + US + "1" + US + "513", o) == Decoded::Garbage);
+			CHECK(Decode(std::string("settings-req") + US + "1" + US + "x", o) == Decoded::Garbage);
+			CHECK(Decode(std::string("settings-req") + US + "2", o) == Decoded::WrongProtocol && o.tag == Tag::SettingsReq);
+		}
+
+		// The whole answer: begin, rows, end.
+		{
+			SettingsList l; l.hash = 0xdeadbeefcafef00dull;
+			for (int i = 0; i < 5; ++i) { SettingRow s = full; s.key = "K" + std::to_string(i); s.value = "v" + std::to_string(i); l.rows.push_back(s); }
+			std::vector<std::string> msgs = EncodeSettings(l);
+			CHECK(msgs.size() == 7);
+			bool good = msgs.size() == 7;
+			for (size_t i = 0; good && i < msgs.size(); ++i)
+			{
+				Message m; if (Decode(msgs[i], m) != Decoded::Ok || msgs[i].size() >= kMaxMessage) good = false;
+				else if (i == 0 && !(m.tag == Tag::SettingsBegin && m.settingsState == "ok" && m.settingsCount == 5 && m.settingsHash == 0xdeadbeefcafef00dull)) good = false;
+				else if (i >= 1 && i <= 5 && !(m.tag == Tag::Setting && m.setting.key == "K" + std::to_string(i - 1) && m.setting.value == "v" + std::to_string(i - 1))) good = false;
+				else if (i == 6 && !(m.tag == Tag::SettingsEnd && m.settingsCount == 5)) good = false;
+			}
+			CHECK(good);
+
+			// An empty list is still a complete answer.
+			SettingsList e; e.hash = 1; msgs = EncodeSettings(e); CHECK(msgs.size() == 2);
+
+			// A state other than ok sends no rows and no hash.
+			SettingsList old = l; old.state = kSettingsOld;
+			msgs = EncodeSettings(old); CHECK(msgs.size() == 2);
+			Message m; CHECK(Decode(msgs[0], m) == Decoded::Ok && m.settingsState == "old" && m.settingsCount == 0 && m.settingsHash == 0);
+			SettingsList bad = l; bad.state = "bogus"; CHECK(EncodeSettings(bad).empty());
+
+			// More rows than a client takes are cut at the cap, begin and end agree.
+			SettingsList many; many.hash = 7;
+			for (uint32_t i = 0; i < kMaxSettingRows + 40; ++i) { SettingRow s; s.plugin = "P"; s.key = "K" + std::to_string(i); s.type = "string"; many.rows.push_back(s); }
+			msgs = EncodeSettings(many);
+			CHECK(msgs.size() == kMaxSettingRows + 2);
+			CHECK(Decode(msgs.front(), m) == Decoded::Ok && m.settingsCount == kMaxSettingRows);
+			CHECK(Decode(msgs.back(), m) == Decoded::Ok && m.settingsCount == kMaxSettingRows);
+		}
+
+		// An older peer: the new tags are unknown to it (they decode as garbage when the tag is not
+		// in its table), and the snapshot and the player rules reply carry none of them.
+		{
+			Snapshot s; s.revision = 3; s.sections = kSectionAll;
+			std::vector<std::string> snap = EncodeSnapshot(s);
+			bool none = !snap.empty();
+			for (const std::string& m : snap) if (m.find("setting") != std::string::npos) none = false;
+			CHECK(none);
+			PlayerRules pr; pr.message = "hi";
+			for (const std::string& m : EncodePlayerRules(pr)) CHECK(m.find("setting") == std::string::npos);
+			Message o;
+			CHECK(Decode(std::string("settings-unknown") + US + "1", o) == Decoded::Garbage);
+		}
+
+		// op setting.set: four arguments, the value exact up to 767 bytes, never cut.
+		{
+			Message m; m.tag = Tag::Ops; m.requestId = 4; m.baseRevision = 2;
+			m.ops.push_back({ "setting.set", { "BetterCheats", "General", "Speed", "fast" } });
+			Message o = RoundTrip(m);
+			CHECK(o.ops.size() == 1 && o.ops[0].name == "setting.set" && o.ops[0].args.size() == 4 && o.ops[0].args[3] == "fast");
+			CHECK(OpArgCount("setting.set") == 4);
+
+			// An empty value is a value.
+			m.ops[0].args[3] = ""; o = RoundTrip(m); CHECK(o.ops[0].args.size() == 4 && o.ops[0].args[3].empty());
+
+			// A value longer than the cap that rule ops allow still goes whole.
+			m.ops[0].args[3] = std::string(767, 'x'); o = RoundTrip(m); CHECK(o.ops[0].args[3] == std::string(767, 'x'));
+			std::string enc;
+			m.ops[0].args[3] = std::string(768, 'x'); CHECK(!Encode(m, enc) && enc.empty());   // refused, not cut
+			m.ops[0].args[3] = std::string("a") + kUS + "b"; CHECK(!Encode(m, enc));            // a separator is refused, not replaced
+			m.ops[0].args[3] = std::string("a") + kRS + "b"; CHECK(!Encode(m, enc));
+
+			// The names are cut at kMaxName.
+			m.ops[0].args = { std::string(80, 'p'), std::string(80, 's'), std::string(80, 'k'), "v" };
+			o = RoundTrip(m); CHECK(o.ops[0].args[0].size() == kMaxName && o.ops[0].args[1].size() == kMaxName && o.ops[0].args[2].size() == kMaxName);
+
+			// Wrong argument count.
+			m.ops[0].args = { "p", "s", "k" }; CHECK(!Encode(m, enc));
+
+			// The largest legal message fits.
+			m.ops[0].args = { std::string(64, 'p'), std::string(64, 's'), std::string(64, 'k'), std::string(767, 'v') };
+			m.requestId = 4294967295u; m.baseRevision = 4294967295u;
+			CHECK(Encode(m, enc) && enc.size() < kMaxMessage);
+
+			// It stands alone in its batch.
+			m.ops[0].args = { "p", "s", "k", "v" };
+			m.baseRevision = 2;
+			Message mixed = m; mixed.ops.push_back({ "policy.default", { "allow" } });
+			CHECK(!Encode(mixed, enc));
+			mixed = m; mixed.ops.insert(mixed.ops.begin(), Op{ "policy.default", { "allow" } });
+			CHECK(!Encode(mixed, enc));
+			mixed = m; mixed.ops.push_back(m.ops[0]);
+			CHECK(!Encode(mixed, enc));
+			CHECK(Encode(m, enc));
+		}
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

@@ -34,6 +34,8 @@ namespace
 		{ Tag::SnapDefault, "snap-default" }, { Tag::SnapAdmins, "snap-admins" },
 		{ Tag::SnapServer, "snap-server" },
 		{ Tag::PlayerRulesReq, "rules-req" }, { Tag::PlayerRules, "rules-own" },
+		{ Tag::SettingsReq, "settings-req" }, { Tag::SettingsBegin, "settings-begin" },
+		{ Tag::Setting, "setting" }, { Tag::SettingsEnd, "settings-end" },
 	};
 
 	const char* NameOf(Tag t)
@@ -139,6 +141,7 @@ int OpArgCount(const std::string& name)
 	if (name == "player.kick") return 2;
 	if (name == "catalog.push") return 1;
 	if (name == "server.stacksize") return 1;
+	if (name == "setting.set") return 4;   // plugin, section, key, value
 	return -1;
 }
 
@@ -155,6 +158,82 @@ std::string CleanText(const std::string& s, size_t max)
 		r.resize(cut);
 	}
 	return r;
+}
+
+namespace
+{
+	constexpr uint32_t kFlagSecret = 1, kFlagRestart = 2, kFlagReadOnly = 4, kFlagHasValue = 8, kFlagLong = 16;
+	constexpr uint32_t kFlagMask = 31;
+	constexpr size_t   kSettingFieldCount = 11;   // plugin section key type flags min max default value choices description
+
+	// Clean and cap one field. Cutting or replacing anything makes the row long.
+	std::string CutField(const std::string& s, size_t max, bool& isLong)
+	{
+		std::string r = CleanText(s, max);
+		if (r != s) isLong = true;
+		return r;
+	}
+
+	// The fields of one setting row, in wire order. A secret never sends a value or a default.
+	Fields SettingFields(const SettingRow& s)
+	{
+		bool isLong = s.isLong;
+		std::string choices;
+		for (size_t i = 0; i < s.choices.size(); ++i)
+		{
+			if (i) choices += '|';
+			if (s.choices[i].find('|') != std::string::npos) isLong = true;   // would split into two choices
+			choices += s.choices[i];
+		}
+
+		Fields f(kSettingFieldCount);
+		f[0] = CutField(s.plugin, kMaxName, isLong);
+		f[1] = CutField(s.section, kMaxName, isLong);
+		f[2] = CutField(s.key, kMaxName, isLong);
+		f[3] = CleanText(s.type, kMaxName);
+		f[5] = CutField(s.min, kMaxSettingBound, isLong);
+		f[6] = CutField(s.max, kMaxSettingBound, isLong);
+		f[7] = s.secret ? std::string() : CutField(s.defaultValue, kMaxSettingText, isLong);
+		f[8] = s.secret ? std::string() : CutField(s.value, kMaxSettingText, isLong);
+		f[9] = CutField(choices, kMaxSettingChoices, isLong);
+		f[10] = CleanText(s.description, kMaxSettingDescription);
+
+		uint32_t flags = 0;
+		if (s.secret) flags |= kFlagSecret;
+		if (s.restart) flags |= kFlagRestart;
+		if (s.readOnly) flags |= kFlagReadOnly;
+		if (s.secret && s.hasValue) flags |= kFlagHasValue;
+		if (isLong) flags |= kFlagLong;
+		f[4] = Num(flags);
+		return f;
+	}
+
+	std::string HashHex(uint64_t v)
+	{
+		static const char kDigits[] = "0123456789abcdef";
+		std::string r(16, '0');
+		for (int i = 15; i >= 0; --i) { r[i] = kDigits[v & 0xF]; v >>= 4; }
+		return r;
+	}
+
+	bool ParseHashHex(const std::string& s, uint64_t& v)
+	{
+		if (s.size() != 16) return false;
+		uint64_t n = 0;
+		for (char c : s)
+		{
+			if (c >= '0' && c <= '9') n = (n << 4) | static_cast<uint64_t>(c - '0');
+			else if (c >= 'a' && c <= 'f') n = (n << 4) | static_cast<uint64_t>(c - 'a' + 10);
+			else return false;
+		}
+		v = n;
+		return true;
+	}
+
+	bool IsSettingsState(const std::string& s)
+	{
+		return s == kSettingsOk || s == kSettingsOld || s == kSettingsNotReady || s == kSettingsFormat || s == kSettingsError;
+	}
 }
 
 bool Encode(const Message& m, std::string& out)
@@ -181,6 +260,18 @@ bool Encode(const Message& m, std::string& out)
 		if (m.stackSize > static_cast<uint32_t>(kMaxStackSize)) return false;
 		h.push_back(Num(m.stackSize)); h.push_back(m.stackAvailable ? "1" : "0");
 		break;
+	case Tag::SettingsReq: break;
+	case Tag::SettingsBegin:
+		if (!IsSettingsState(m.settingsState) || m.settingsCount > kMaxSettingRows) return false;
+		h.push_back(m.settingsState); h.push_back(Num(m.settingsCount)); h.push_back(HashHex(m.settingsHash));
+		break;
+	case Tag::Setting:
+	{
+		Fields row = SettingFields(m.setting);
+		for (std::string& s : row) h.push_back(std::move(s));
+		break;
+	}
+	case Tag::SettingsEnd: h.push_back(Num(m.settingsCount)); break;
 	case Tag::PlayerRulesReq: break;
 	case Tag::PlayerRules:
 		h.push_back(Num(m.part)); h.push_back(Num(m.parts)); h.push_back(CleanText(m.text, kMaxMessageText));
@@ -212,7 +303,19 @@ bool Encode(const Message& m, std::string& out)
 		{
 			if (OpArgCount(op.name) != static_cast<int>(op.args.size())) return false;
 			Fields r{ op.name };
-			for (const std::string& a : op.args) r.push_back(CleanText(a, kMaxMessageText));
+			if (op.name == "setting.set")
+			{
+				// A setting change stands alone in its batch: it is checked and applied by itself.
+				if (m.ops.size() != 1) return false;
+				// The value is sent exactly as typed or not at all: never cut, never cleaned.
+				const std::string& value = op.args[3];
+				if (value.size() > kMaxSettingValue || value.find(kUS) != std::string::npos || value.find(kRS) != std::string::npos)
+					return false;
+				for (size_t i = 0; i < 3; ++i) r.push_back(CleanText(op.args[i], kMaxName));
+				r.push_back(value);
+			}
+			else
+				for (const std::string& a : op.args) r.push_back(CleanText(a, kMaxMessageText));
 			s += kRS;
 			s += Join(r);
 		}
@@ -336,6 +439,32 @@ std::vector<std::string> EncodePlayerRules(const PlayerRules& r)
 	return out;
 }
 
+std::vector<std::string> EncodeSettings(const SettingsList& list)
+{
+	std::vector<std::string> out;
+	const bool ok = list.state == kSettingsOk;
+	const size_t count = ok ? (list.rows.size() < kMaxSettingRows ? list.rows.size() : kMaxSettingRows) : 0;
+
+	Message b; b.tag = Tag::SettingsBegin; b.settingsState = list.state;
+	b.settingsCount = static_cast<uint32_t>(count); b.settingsHash = ok ? list.hash : 0;
+	std::string enc;
+	if (!Encode(b, enc)) return {};
+	out.push_back(enc);
+
+	for (size_t i = 0; i < count; ++i)
+	{
+		Message r; r.tag = Tag::Setting; r.setting = list.rows[i];
+		// A list that is missing a row is worse than no list: the client would show it as complete.
+		if (!Encode(r, enc)) return {};
+		out.push_back(enc);
+	}
+
+	Message e; e.tag = Tag::SettingsEnd; e.settingsCount = static_cast<uint32_t>(count);
+	if (!Encode(e, enc)) return {};
+	out.push_back(enc);
+	return out;
+}
+
 Decoded Decode(const std::string& data, Message& out)
 {
 	out = Message();
@@ -406,6 +535,29 @@ Decoded Decode(const std::string& data, Message& out)
 		ok = n == 4 && ParseNum(f[2], m.stackSize) && m.stackSize <= static_cast<uint32_t>(kMaxStackSize)
 			&& ParseBool(f[3], m.stackAvailable);
 		break;
+	case Tag::SettingsReq: ok = n == 2; break;
+	case Tag::SettingsBegin:
+		ok = n == 5 && IsSettingsState(f[2]) && ParseNum(f[3], m.settingsCount) && m.settingsCount <= kMaxSettingRows
+			&& (f[2] == kSettingsOk || m.settingsCount == 0) && ParseHashHex(f[4], m.settingsHash);
+		m.settingsState = f[2];
+		break;
+	case Tag::Setting:
+	{
+		uint32_t flags = 0;
+		ok = n == 2 + kSettingFieldCount && !f[2].empty() && !f[4].empty() && ParseNum(f[6], flags) && flags <= kFlagMask
+			&& ((flags & kFlagHasValue) == 0 || (flags & kFlagSecret) != 0);
+		SettingRow& s = m.setting;
+		s.plugin = f[2]; s.section = f[3]; s.key = f[4]; s.type = f[5];
+		s.secret = (flags & kFlagSecret) != 0; s.restart = (flags & kFlagRestart) != 0;
+		s.readOnly = (flags & kFlagReadOnly) != 0; s.hasValue = (flags & kFlagHasValue) != 0;
+		s.isLong = (flags & kFlagLong) != 0;
+		s.min = f[7]; s.max = f[8];
+		if (!s.secret) { s.defaultValue = f[9]; s.value = f[10]; }   // a secret's value never comes off the wire
+		if (!f[11].empty()) s.choices = Split(f[11], '|');
+		s.description = f[12];
+		break;
+	}
+	case Tag::SettingsEnd: ok = n == 3 && ParseNum(f[2], m.settingsCount) && m.settingsCount <= kMaxSettingRows; break;
 	case Tag::PlayerRulesReq: ok = n == 2; break;
 	case Tag::PlayerRules:
 		ok = n >= 7 && (n - 7) % 3 == 0 && ParseNum(f[2], m.part) && ParseNum(f[3], m.parts)
