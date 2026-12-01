@@ -662,7 +662,7 @@ namespace
 	std::string ToggleKey()
 	{
 		char buf[64] = {};
-		g_self->config->ReadString(g_self, "Window", "ToggleKey", buf, sizeof(buf), "F6");
+		g_self->config->ReadString(g_self, "Window", "ToggleKey", buf, sizeof(buf), "F3");
 		return buf;
 	}
 }
