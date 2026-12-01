@@ -222,6 +222,9 @@ int main()
 		CHECK(AdminWire::SettingsStateText("something-new").empty());
 		CHECK(ListStateText(ListState::Format) == AdminWire::SettingsStateText(AdminWire::kSettingsFormat));
 		CHECK(ListStateText(ListState::Error) == AdminWire::SettingsStateText(AdminWire::kSettingsError));
+		CHECK(AdminWire::SettingsStateText(AdminWire::kSettingsNotReady) == "The mod loader has not started the plugins yet. Try again in a moment.");
+		CHECK(AdminWire::SettingsStateText(AdminWire::kSettingsFormat) == "The mod loader sent a settings list this server does not understand.");
+		CHECK(AdminWire::SettingsStateText(AdminWire::kSettingsError) == "The server could not read the plugin settings from the mod loader.");
 	}
 
 	// Interpret: one read of the loader becomes a Listing.

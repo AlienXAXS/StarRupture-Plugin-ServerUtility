@@ -285,6 +285,111 @@ int main()
 		CHECK(empty.mods.empty() && empty.allowed.empty() && empty.message.empty());
 	}
 
+	// ---- the "Server plugins" page ----
+	{
+		auto row = [](const char* plugin, const char* key, const char* type, const char* value) {
+			SettingRow r;
+			r.plugin = plugin; r.section = "Main"; r.key = key; r.type = type; r.value = value;
+			return r;
+		};
+
+		// Which rows may be edited, and what the lock says otherwise.
+		SettingRow num = row("PluginA", "Speed", "integer", "3");
+		CHECK(SettingEditable(num) && std::string(SettingLockText(num)).empty());
+		for (const char* t : { "string", "integer", "float", "boolean", "choice" })
+			CHECK(SettingEditable(row("PluginA", "K", t, "x")));
+		CHECK(!SettingEditable(row("PluginA", "K", "keybind", "F5")) && std::string(SettingLockText(row("PluginA", "K", "keybind", "F5"))) == "Not editable here");
+		CHECK(!SettingEditable(row("PluginA", "K", "", "x")));   // an unknown type
+		SettingRow ro = num; ro.readOnly = true;
+		CHECK(!SettingEditable(ro) && std::string(SettingLockText(ro)) == "Read-only");
+		SettingRow lg = num; lg.isLong = true;
+		CHECK(!SettingEditable(lg) && std::string(SettingLockText(lg)).find("config file") != std::string::npos);
+		SettingRow sec = row("PluginA", "Token", "string", "");
+		sec.secret = true;
+		CHECK(!SettingEditable(sec) && !std::string(SettingLockText(sec)).empty());
+
+		// A secret reads set or unset and nothing else.
+		CHECK(std::string(SecretText(sec)) == "unset");
+		sec.hasValue = true;
+		CHECK(std::string(SecretText(sec)) == "set");
+
+		// Grouping keeps the list's plugin order and filters on plugin, section, key and description.
+		SettingRow b = row("PluginB", "Mode", "choice", "fast"); b.description = "How it runs";
+		std::vector<SettingRow> rows = { num, b, row("PluginA", "Count", "integer", "1") };
+		std::vector<SettingGroup> g = GroupSettings(rows, "");
+		CHECK(g.size() == 2 && g[0].plugin == "PluginA" && g[0].rows == std::vector<size_t>({ 0, 2 }) && g[1].plugin == "PluginB" && g[1].rows == std::vector<size_t>({ 1 }));
+		g = GroupSettings(rows, "mode");
+		CHECK(g.size() == 1 && g[0].plugin == "PluginB");
+		g = GroupSettings(rows, "RUNS");
+		CHECK(g.size() == 1 && g[0].rows == std::vector<size_t>({ 1 }));
+		g = GroupSettings(rows, "pluginA");
+		CHECK(g.size() == 1 && g[0].rows.size() == 2);
+		CHECK(GroupSettings(rows, "nothing").empty() && GroupSettings({}, "").empty());
+
+		// Range text and the advisory note.
+		SettingRow lim = num; lim.min = "1"; lim.max = "50";
+		CHECK(SettingRangeText(lim) == "1 to 50");
+		lim.max.clear();
+		CHECK(SettingRangeText(lim) == "at least 1");
+		lim.min.clear(); lim.max = "50";
+		CHECK(SettingRangeText(lim) == "at most 50" && SettingRangeText(num).empty());
+		lim.min = "1";
+		CHECK(SettingRangeNote(lim, "51") == "Outside 1 to 50" && SettingRangeNote(lim, "0") == "Outside 1 to 50");
+		CHECK(SettingRangeNote(lim, "50").empty() && SettingRangeNote(lim, "abc").empty() && SettingRangeNote(lim, "").empty());
+		SettingRow str = row("PluginA", "Name", "string", "a"); str.min = "1";
+		CHECK(SettingRangeNote(str, "0").empty());   // bounds only count for numbers
+
+		// A boolean reads and writes true / false.
+		CHECK(SettingBoolOn("true") && SettingBoolOn("True") && SettingBoolOn("1") && !SettingBoolOn("false") && !SettingBoolOn(""));
+		CHECK(std::string(SettingBoolText(true)) == "true" && std::string(SettingBoolText(false)) == "false");
+
+		// Staging: the edit shows, an edit equal to the listed value is dropped, text is capped at 767 bytes.
+		SettingEdits edits;
+		CHECK(SettingShownText(num, edits) == "3" && !SettingEdited(num, edits));
+		StageSettingText(edits, num, "4");
+		CHECK(SettingShownText(num, edits) == "4" && SettingEdited(num, edits) && SettingApplicable(num, edits));
+		StageSettingText(edits, num, "3");
+		CHECK(edits.empty() && !SettingEdited(num, edits) && !SettingApplicable(num, edits));
+		StageSettingText(edits, num, std::string(900, 'x'));
+		CHECK(edits.size() == 1 && SettingShownText(num, edits).size() == kMaxSettingValue && SettingApplicable(num, edits));
+		edits.clear();
+		std::string wide(kMaxSettingValue - 1, 'a');
+		wide += "\xC3\xA9";   // a two-byte character that straddles the cap
+		StageSettingText(edits, num, wide);
+		CHECK(SettingShownText(num, edits) == std::string(kMaxSettingValue - 1, 'a'));   // cut before the character, never inside it
+		edits.clear();
+
+		// A value with a control character or a separator cannot be sent.
+		StageSettingText(edits, num, std::string("a\x1f") + "b");
+		CHECK(SettingEdited(num, edits) && !SettingApplicable(num, edits));
+		StageSettingText(edits, num, std::string("a\x1e") + "b");
+		CHECK(!SettingApplicable(num, edits));
+		StageSettingText(edits, num, "a\nb");
+		CHECK(!SettingApplicable(num, edits));
+		edits.clear();
+
+		// A row that is not editable is never applicable, whatever was staged for it.
+		edits[SettingId(ro)] = "9";
+		CHECK(!SettingApplicable(ro, edits));
+		edits.clear();
+
+		// After a new list: edits of rows that are gone, locked, or now equal to their value are dropped.
+		SettingRow other = row("PluginA", "Count", "integer", "1");
+		StageSettingText(edits, num, "4");
+		StageSettingText(edits, other, "2");
+		StageSettingText(edits, b, "slow");
+		PruneSettingEdits(edits, { num, other, b });
+		CHECK(edits.size() == 3);
+		SettingRow numNow = num; numNow.value = "4";     // the change landed
+		SettingRow otherLocked = other; otherLocked.readOnly = true;
+		PruneSettingEdits(edits, { numNow, otherLocked });   // "b" is gone
+		CHECK(edits.empty());
+
+		// Identity: the same names in other places never collide.
+		CHECK(SettingId(row("A", "B", "k", "")) != SettingId(row("AB", "", "k", "")));
+		CHECK(SettingId(num) == SettingId(row("PluginA", "Speed", "float", "9")));
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

@@ -127,6 +127,36 @@ namespace
 		s.players.push_back(p);
 		for (const std::string& e : EncodeSnapshot(s)) r.FeedRaw(e);
 	}
+	// The "Server plugins" page.
+	SettingRow SettingOf(const char* key, const char* value, const char* type = "integer")
+	{
+		SettingRow s;
+		s.plugin = "PluginA"; s.section = "Main"; s.key = key; s.type = type; s.value = value; s.description = "A setting.";
+		return s;
+	}
+
+	void FeedSettings(Rig& r, const std::vector<SettingRow>& rows, uint64_t hash, const char* state = kSettingsOk)
+	{
+		SettingsList list;
+		list.state = state;
+		list.hash = hash;
+		list.rows = rows;
+		for (const std::string& e : EncodeSettings(list)) r.FeedRaw(e);
+	}
+
+	Message ChangedSettings(uint32_t revision)
+	{
+		Message ch; ch.tag = Tag::Changed; ch.revision = revision; ch.sections = kSectionSettings;
+		return ch;
+	}
+
+	std::vector<SettingRow> RowsOf(Rig& r)
+	{
+		std::vector<SettingRow> rows;
+		r.client->GetSettingRows(0, rows);
+		return rows;
+	}
+
 }
 
 int main()
@@ -1171,6 +1201,146 @@ int main()
 		CHECK(r.Sent().empty() && shown.message == "newer");
 		CHECK(shown.mods.size() == 1 && shown.mods[0].plugin == "ModC" && shown.mods[0].features.size() == 1
 		      && !shown.mods[0].features[0].allowed);
+	}
+
+	// ---- the "Server plugins" page ----
+
+	// Opening the page asks once; a list is assembled into the page's own rows, apart from the snapshot.
+	{
+		Rig r;
+		MakeReady(r);
+		FeedSnapshot(r, 5);
+		r.Clear();
+		CHECK(r.View().settingsPhase == AdminClient::SettingsPhase::Idle);
+		r.client->SettingsPageOpen();
+		CHECK(r.Count(Tag::SettingsReq) == 1);
+		CHECK(r.View().settingsPhase == AdminClient::SettingsPhase::Loading);
+		r.clock += 0.5;
+		r.client->SettingsPageOpen();            // the next frame of the same open page
+		CHECK(r.Count(Tag::SettingsReq) == 1);
+
+		SettingRow secret = SettingOf("Token", "hunter2", "string");
+		secret.secret = true; secret.hasValue = true;
+		FeedSettings(r, { SettingOf("Speed", "3"), secret }, 11);
+		AdminClient::View v = r.View();
+		CHECK(v.settingsPhase == AdminClient::SettingsPhase::Ready && v.settingsState == kSettingsOk);
+		const std::vector<SettingRow> rows = RowsOf(r);
+		CHECK(rows.size() == 2 && rows[0].key == "Speed" && rows[0].value == "3");
+		CHECK(rows[1].secret && rows[1].hasValue && rows[1].value.empty());   // a secret carries no value
+		CHECK(v.snapshot.revision == 5 && r.Count(Tag::Snap) == 0);
+	}
+
+	// The same hash skips the swap; a new hash moves the version.
+	{
+		Rig r;
+		MakeReady(r);
+		r.client->SettingsPageOpen();
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		const uint32_t v1 = r.View().settingsVersion;
+		std::vector<SettingRow> out;
+		CHECK(!r.client->GetSettingRows(v1, out) && out.empty());
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		CHECK(r.View().settingsVersion == v1);
+		FeedSettings(r, { SettingOf("Speed", "4") }, 12);
+		const uint32_t v2 = r.View().settingsVersion;
+		CHECK(v2 != v1);
+		CHECK(r.client->GetSettingRows(v1, out) && out.size() == 1 && out[0].value == "4");
+	}
+
+	// No answer in 5 s: the page says so; a late list recovers it.
+	{
+		Rig r;
+		MakeReady(r);
+		r.client->SettingsPageOpen();
+		r.clock += 4.9;
+		CHECK(r.View().settingsPhase == AdminClient::SettingsPhase::Loading);
+		r.clock += 0.2;
+		CHECK(r.View().settingsPhase == AdminClient::SettingsPhase::NoAnswer);
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		CHECK(r.View().settingsPhase == AdminClient::SettingsPhase::Ready);
+	}
+
+	// A list that is not ok holds no rows and keeps its state.
+	{
+		Rig r;
+		MakeReady(r);
+		r.client->SettingsPageOpen();
+		FeedSettings(r, {}, 0, kSettingsOld);
+		AdminClient::View v = r.View();
+		CHECK(v.settingsPhase == AdminClient::SettingsPhase::Ready && v.settingsState == kSettingsOld);
+		CHECK(RowsOf(r).empty());
+		CHECK(!r.client->SetSetting("PluginA", "Main", "Speed", "4"));   // nothing to change on a list that is not ok
+	}
+
+	// Changed "settings" asks again only while the page is open, and never asks for a snapshot.
+	{
+		Rig r;
+		MakeReady(r);
+		FeedSnapshot(r, 5);
+		Op a; a.name = "rule.set"; a.args = { "k", "deny" };
+		r.client->Stage(a);
+		r.client->SettingsPageOpen();
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		r.Clear();
+		r.clock += 1.0;
+		r.client->SettingsPageOpen();
+		r.Feed(ChangedSettings(5));
+		CHECK(r.Count(Tag::SettingsReq) == 1 && r.Count(Tag::Snap) == 0);
+		AdminClient::View v = r.View();
+		CHECK(v.snapshot.revision == 5 && v.staged.size() == 1 && !v.lastResultIsError);
+		r.Clear();
+		r.clock += 3.0;                          // no frame for longer than the idle time: the page is closed
+		r.Feed(ChangedSettings(5));
+		CHECK(r.Count(Tag::SettingsReq) == 0 && r.Count(Tag::Snap) == 0);
+		r.client->SettingsPageOpen();            // opening it asks again
+		CHECK(r.Count(Tag::SettingsReq) == 1);
+	}
+
+	// setting.set goes alone with revision 0; its verdict stays apart from the batch's result line.
+	{
+		Rig r;
+		MakeReady(r);
+		FeedSnapshot(r, 5);
+		CHECK(!r.client->SetSetting("PluginA", "Main", "Speed", "4"));   // no list yet
+		r.client->SettingsPageOpen();
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		r.Clear();
+		CHECK(r.client->SetSetting("PluginA", "Main", "Speed", "4"));
+		const Message* o = r.Last(Tag::Ops);
+		CHECK(o && o->ops.size() == 1 && o->ops[0].name == "setting.set" && o->baseRevision == 0);
+		CHECK(o && o->ops[0].args == std::vector<std::string>({ "PluginA", "Main", "Speed", "4" }));
+		CHECK(r.View().settingPending);
+		CHECK(!r.client->SetSetting("PluginA", "Main", "Speed", "5"));   // one at a time
+		r.Feed(Result(o->requestId, kResultOk, "Saved."));
+		AdminClient::View v = r.View();
+		CHECK(!v.settingPending && v.settingResult == "Saved." && !v.settingResultIsError);
+		CHECK(v.lastResult.empty() && !v.applyPending);
+
+		CHECK(r.client->SetSetting("PluginA", "Main", "Speed", "99"));
+		r.Feed(Result(r.Last(Tag::Ops)->requestId, kResultError, "The mod loader does not accept that value for this setting."));
+		v = r.View();
+		CHECK(v.settingResultIsError && v.settingResult == "The mod loader does not accept that value for this setting.");
+		CHECK(v.lastResult.empty());
+
+		CHECK(r.client->SetSetting("PluginA", "Main", "Speed", "5"));
+		r.clock += 10.1;
+		v = r.View();
+		CHECK(!v.settingPending && v.settingResultIsError && !v.settingResult.empty());
+	}
+
+	// A staged batch and a setting.set go out as separate messages.
+	{
+		Rig r;
+		MakeReady(r);
+		FeedSnapshot(r, 5);
+		r.client->SettingsPageOpen();
+		FeedSettings(r, { SettingOf("Speed", "3") }, 11);
+		Op a; a.name = "rule.set"; a.args = { "k", "deny" };
+		r.client->Stage(a);
+		r.Clear();
+		CHECK(r.client->SetSetting("PluginA", "Main", "Speed", "4"));
+		CHECK(r.Count(Tag::Ops) == 1 && r.Last(Tag::Ops)->ops.size() == 1 && r.Last(Tag::Ops)->ops[0].name == "setting.set");
+		CHECK(r.View().staged.size() == 1);
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
