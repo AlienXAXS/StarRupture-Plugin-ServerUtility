@@ -42,7 +42,11 @@ namespace AdminWire
 		SnapAdmins,   // after SnapDefault
 		SnapServer,   // after SnapAdmins
 		PlayerRulesReq,  // after SnapServer: a player asks for their own rules (no admin needed)
-		PlayerRules      // after PlayerRulesReq: the answer, paged like a snapshot
+		PlayerRules,     // after PlayerRulesReq: the answer, paged like a snapshot
+		SettingsReq,     // after PlayerRules: an admin asks for the plugin settings list
+		SettingsBegin,   // the answer: state, row count, list hash
+		Setting,         // one row
+		SettingsEnd      // closes the answer
 	};
 
 	// Welcome roles, result statuses, section names.
@@ -73,6 +77,46 @@ namespace AdminWire
 		std::vector<PlayerRulesMod> mods;
 	};
 	constexpr uint32_t kMaxPlayerRulesParts = 256;   // a client drops a reply with more parts
+
+	// ---- plugin settings (append-only: an older peer drops these tags as unknown) ----
+
+	// Limits the encoder applies to one row. Anything cut makes the row "long": read-only.
+	constexpr size_t   kMaxSettingText        = 128;   // a value or a default
+	constexpr size_t   kMaxSettingBound       = 32;    // a min or a max
+	constexpr size_t   kMaxSettingChoices     = 128;   // the choices joined with '|'
+	constexpr size_t   kMaxSettingDescription = 160;
+	constexpr size_t   kMaxSettingValue       = 767;   // the value of op setting.set
+	constexpr uint32_t kMaxSettingRows        = 512;   // a client drops a list with more rows
+
+	// SettingsBegin states.
+	constexpr const char* kSettingsOk       = "ok";
+	constexpr const char* kSettingsOld      = "old";        // the server's mod loader has no plugin settings calls
+	constexpr const char* kSettingsNotReady = "notready";   // the plugins have not started yet
+	constexpr const char* kSettingsFormat   = "format";     // the loader's list is in a format the server does not know
+	constexpr const char* kSettingsError    = "error";      // the loader could not list the settings
+
+	// One plugin setting as it crosses the wire. A secret's value and default are always empty:
+	// the encoder drops them, so only "set" or "unset" (hasValue) is ever sent.
+	struct SettingRow
+	{
+		std::string plugin, section, key;
+		std::string type;                // string integer float boolean keybind choice; empty when unknown
+		bool secret = false, restart = false, readOnly = false;
+		bool hasValue = false;           // a secret that is not empty
+		bool isLong = false;             // something was cut (a name, value, default or choices): read-only
+		std::string min, max;            // the loader's text of a bound; empty when there is none
+		std::string defaultValue, value;
+		std::vector<std::string> choices;
+		std::string description;
+	};
+
+	// The answer to SettingsReq as the server builds it.
+	struct SettingsList
+	{
+		std::string state = kSettingsOk;
+		uint64_t    hash = 0;            // of the loader's list text; 0 unless state is ok
+		std::vector<SettingRow> rows;    // only with state ok
+	};
 
 	struct PlayerInfo
 	{
@@ -115,6 +159,8 @@ namespace AdminWire
 	//   SnapRule: rules   SnapMin: mins   SnapDefault: keys   SnapAdmins: keys   SnapMod: mod, cont   SnapPlayer: player, cont
 	//   SnapServer: stackSize, stackAvailable
 	//   PlayerRules: part, parts, text (the host message, part 0 only), rulesMod, cont
+	//   SettingsReq: nothing   SettingsBegin: settingsState, settingsCount, settingsHash
+	//   Setting: setting   SettingsEnd: settingsCount
 	//   SnapEnd: revision, counts      Ops: requestId, baseRevision, ops
 	//   Result: requestId, status, text, revision
 	//   Challenge: serverId, nonce (hex)   Prove: proof (64 hex, or empty)   Pair: code (empty or 8 chars), secret (64 hex)
@@ -136,6 +182,10 @@ namespace AdminWire
 		bool stackAvailable = false;     // SnapServer
 		uint32_t part = 0, parts = 0;    // PlayerRules: this message's index and the message count
 		PlayerRulesMod rulesMod;         // PlayerRules: one mod's features (or the rest of them, when cont)
+		std::string settingsState;       // SettingsBegin
+		uint32_t settingsCount = 0;      // SettingsBegin, SettingsEnd
+		uint64_t settingsHash = 0;       // SettingsBegin
+		SettingRow setting;              // Setting
 	};
 
 	enum class Decoded { Ok, Garbage, WrongProtocol };
@@ -153,6 +203,10 @@ namespace AdminWire
 	// features, paged so every message is under kMaxMessage. A mod that does not fit one
 	// message continues in the next with cont set. Every message carries its index and the total.
 	std::vector<std::string> EncodePlayerRules(const PlayerRules& r);
+
+	// Encode a settings answer as settings-begin, setting*, settings-end. The rows are cut to
+	// kMaxSettingRows and only sent with state ok. Every message is under kMaxMessage.
+	std::vector<std::string> EncodeSettings(const SettingsList& list);
 
 	// Decode. On anything but Ok the output is left empty (WrongProtocol sets only the tag
 	// when the tag is known). Never throws, never reads out of range.
