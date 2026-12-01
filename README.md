@@ -57,7 +57,7 @@ You pair your PC with the server once. After that the window opens straight to t
 
 Good to know:
 - After 5 wrong codes the window stops taking codes. Reconnect, or ask the host for a new one.
-- `admin unpair <id>` makes the server forget that admin's PC. A player who is taken off the admin list loses the pairing too.
+- `admin unpair <id>` makes the server forget that admin's PC. A player loses the pairing when none of Admin, Exempt rules or Sections is left.
 - If the server's address changes from the one you paired on, the window asks for a new code.
 
 #### What the admin tabs do
@@ -93,7 +93,7 @@ Each row has:
 - **Exempt rules**: the player is not stopped by any of the mod rules.
 - **Sections**: a button reading **Server rules** or **N chosen**. It opens a list of mod features you can tick for this player. A ticked feature is one that player may use, ahead of the server rules, even if the rules deny it for everyone else. With nothing ticked, the server rules apply to that player as usual. Sections and Exempt rules take effect once that player has paired (`admin pair <id>`).
 - **Mods**: how many mods the player has. Click it to see their names and versions.
-- **Actions**: **Kick** (online players only) asks for an optional reason, then removes the player from the server right away; it does not wait for **Apply**. An admin can't be kicked; take the Admin tick off first. **Remove** clears the player's entry from the list.
+- **Actions**: **Kick** (online players only) asks for an optional reason, then removes the player from the server right away; it does not wait for **Apply**. An admin can't be kicked; take the Admin tick off first. **Remove** takes the player off the list (an online player stays listed with nothing ticked).
 
 <!-- IMAGE: su-admin-players.png | Players tab as an admin: the player table with the Admin, Exempt rules and Sections columns and the Kick and Remove buttons -->
 
