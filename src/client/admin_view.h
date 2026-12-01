@@ -98,7 +98,7 @@ namespace AdminView
 	// True when the page may offer a text box, box, choice or number for the row: not a secret, not
 	// read-only, not cut on the wire (long), and a type this page knows (not a keybind).
 	bool SettingEditable(const AdminWire::SettingRow& row);
-	// Why the row is not editable ("Secret", "Read-only", "Long value: edit the plugin's config file",
+	// Why the row is not editable ("Secret: set or unset only", "Read-only", "Edit in the config file",
 	// "Not editable here"); empty when it is editable.
 	const char* SettingLockText(const AdminWire::SettingRow& row);
 	// Plugin names in the order the list gives them, each with the indices of its rows that match the
@@ -107,9 +107,8 @@ namespace AdminView
 	std::vector<SettingGroup> GroupSettings(const std::vector<AdminWire::SettingRow>& rows, const std::string& filter);
 	// "1 to 50", "at least 1", "at most 50"; empty without a bound.
 	std::string SettingRangeText(const AdminWire::SettingRow& row);
-	// Advisory only (the mod loader decides): "Outside 1 to 50" for a number that is out of the shown range.
-	std::string SettingRangeNote(const AdminWire::SettingRow& row, const std::string& text);
-	// true / false text as a boolean setting's checkbox reads and writes it.
+	// A boolean setting's checkbox reads the words the mod loader reads as true ("true", "yes", "1", any case)
+	// and writes "true" or "false", which the loader accepts.
 	bool SettingBoolOn(const std::string& text);
 	const char* SettingBoolText(bool on);
 
@@ -118,7 +117,7 @@ namespace AdminView
 	// The text to show in the row's control: the edit when there is one, else the listed value.
 	std::string SettingShownText(const AdminWire::SettingRow& row, const SettingEdits& edits);
 	bool SettingEdited(const AdminWire::SettingRow& row, const SettingEdits& edits);
-	// Stage typed text: cut to 767 bytes on a character boundary, dropped when it equals the listed value.
+	// Stage typed text as it is, dropped when it equals the listed value.
 	void StageSettingText(SettingEdits& edits, const AdminWire::SettingRow& row, const std::string& text);
 	// After a new list: drop edits of rows that are gone, no longer editable or now equal to their value.
 	void PruneSettingEdits(SettingEdits& edits, const std::vector<AdminWire::SettingRow>& rows);

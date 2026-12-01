@@ -71,6 +71,8 @@ namespace
 		std::vector<SettingRow> settingRows;
 		uint32_t settingRowsVersion = 0;
 		AdminView::SettingEdits settingEdits;
+		std::string settingNotSentId;     // the row whose Apply was refused by the client, with the reason shown in it
+		const char* settingNotSent = "";
 		char settingFilter[64] = {};
 	};
 	UiState g_ui;
@@ -597,8 +599,6 @@ namespace
 		const std::string range = AdminView::SettingRangeText(row);
 		if (ui->InputTextWithHint("##value", range.c_str(), text, sizeof(text)))
 			AdminView::StageSettingText(g_ui.settingEdits, row, text);
-		const std::string note = AdminView::SettingRangeNote(row, shown);
-		if (!note.empty()) ui->TextColored(1.0f, 0.8f, 0.3f, 1.0f, note.c_str());
 	}
 
 	void DrawSettingRow(Frame& f, const SettingRow& row)
@@ -627,8 +627,14 @@ namespace
 			{
 				ui->BeginDisabled(f.view.settingPending);
 				if (ui->Button("Apply"))
-					f.client->SetSetting(row.plugin, row.section, row.key, AdminView::SettingShownText(row, g_ui.settingEdits));
+				{
+					const bool sent = f.client->SetSetting(row.plugin, row.section, row.key, AdminView::SettingShownText(row, g_ui.settingEdits));
+					g_ui.settingNotSentId = sent ? std::string() : AdminView::SettingId(row);
+					g_ui.settingNotSent = f.view.settingPending ? "A change is still waiting for the server"
+						: f.view.settingsState != kSettingsOk ? "The server's list is not ready" : "This value cannot be sent";
+				}
 				ui->EndDisabled();
+				if (g_ui.settingNotSentId == AdminView::SettingId(row)) ui->TextDisabled(g_ui.settingNotSent);
 			}
 			else
 			{
@@ -672,6 +678,7 @@ namespace
 			if (f.view.settingResultIsError) ui->TextColored(1.0f, 0.4f, 0.4f, 1.0f, f.view.settingResult.c_str());
 			else ui->TextWrapped(f.view.settingResult.c_str());
 		}
+		if (f.view.settingsCut) ui->TextDisabled("Only the first 512 settings are shown.");
 		ui->Separator();
 		ui->SetNextItemWidth(-FLT_MIN);
 		ui->InputTextWithHint("##settingfilter", "Filter plugins and settings", g_ui.settingFilter, sizeof(g_ui.settingFilter));

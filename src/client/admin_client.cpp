@@ -279,6 +279,7 @@ namespace AdminClient
 		settingsBuilding_.clear();
 		haveSettings_ = false;
 		settingsState_.clear();
+		settingsCut_ = false;
 		settingsHash_ = 0;
 		settings_.clear();
 		++settingsVersion_;
@@ -359,6 +360,7 @@ namespace AdminClient
 			: settingsAwait_ || settingsAssembling_ ? SettingsPhase::Loading : SettingsPhase::Idle;
 		out.settingsState = settingsState_;
 		out.settingsVersion = settingsVersion_;
+		out.settingsCut = settingsCut_;
 		out.settingPending = settingReqId_ != 0;
 		out.settingResult = settingResult_;
 		out.settingResultIsError = settingResultIsError_;
@@ -867,6 +869,7 @@ namespace AdminClient
 			++settingsVersion_;
 		}
 		settingsBuilding_.clear();
+		settingsCut_ = settingsHead_.settingsCut;
 		haveSettings_ = true;
 	}
 

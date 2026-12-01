@@ -540,6 +540,41 @@ static void InGameAdminOpsTests()
 		std::filesystem::remove(path);
 	}
 
+	// A list that cannot be encoded is answered with the unsent state, never with nothing.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		e.settings = []
+		{
+			AdminWire::SettingsList l;
+			l.state = "not-a-state";   // the begin record does not encode
+			return l;
+		};
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		const auto msgs = IgaDecode(IgaRaw(*s, 1, "p1", req));
+		CHECK(msgs.size() == 2 && msgs[0].tag == Tag::SettingsBegin && msgs[0].settingsState == AdminWire::kSettingsUnsent && msgs[0].settingsCount == 0);
+		CHECK(msgs.size() == 2 && msgs[1].tag == Tag::SettingsEnd && msgs[1].settingsCount == 0);
+		std::filesystem::remove(path);
+	}
+
+	// A settings-only Changed goes only to the connections that asked for the list; other sections go to all.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1", "p2" };
+		e.settings = [] { return AdminWire::SettingsList(); };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		IgaMakeProven(*s, 2, "p2");
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());   // nobody asked yet
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 2, "p2", req);
+		const auto out = s->OnChanged(AdminWire::kSectionSettings, 6);
+		CHECK(out.size() == 1 && out[0].conn == 2);
+		CHECK(s->OnChanged("rules,players", 7).size() == 2);
+		CHECK(s->OnChanged("all", 8).size() == 2);
+		std::filesystem::remove(path);
+	}
+
 	// No settings source in the env: a proven admin's request gets nothing.
 	{
 		IgaEnv e; e.path = path; e.admins = { "p1" };
@@ -3447,10 +3482,10 @@ int main()
 				const bool good = !r.ok && (text.empty() || r.text == text);
 				return good && f.calls.empty() && f.audit.empty() && f.heard == 0;
 			};
-			CHECK(refused({ "Lamps", "Light", "Token", "v" }, StatusText(kRefused)));
-			CHECK(refused({ "Lamps", "Light", "Locked", "1" }, StatusText(kRefused)));
-			CHECK(refused({ "Lamps", "Light", "Toggle", "F5" }, StatusText(kRefused)));
-			CHECK(refused({ "Lamps", "Light", "Odd", "1" }, StatusText(kRefused)));
+			CHECK(refused({ "Lamps", "Light", "Token", "v" }, OwnRefusalText()));
+			CHECK(refused({ "Lamps", "Light", "Locked", "1" }, OwnRefusalText()));
+			CHECK(refused({ "Lamps", "Light", "Toggle", "F5" }, OwnRefusalText()));
+			CHECK(refused({ "Lamps", "Light", "Odd", "1" }, OwnRefusalText()));
 			CHECK(refused({ "Lamps", "Light", "Long", "1" }, ""));
 			CHECK(refused({ "Lamps", "Light", "Missing", "1" }, StatusText(kNoSetting)));
 			CHECK(refused({ "Nope", "Light", "Radius", "1" }, StatusText(kNoSetting)));

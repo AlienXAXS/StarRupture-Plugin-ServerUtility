@@ -1272,6 +1272,39 @@ int main()
 		CHECK(!r.client->SetSetting("PluginA", "Main", "Speed", "4"));   // nothing to change on a list that is not ok
 	}
 
+	// The server could not send its list: the unsent state is kept like any other.
+	{
+		Rig r;
+		MakeReady(r);
+		r.client->SettingsPageOpen();
+		FeedSettings(r, {}, 0, kSettingsUnsent);
+		AdminClient::View v = r.View();
+		CHECK(v.settingsPhase == AdminClient::SettingsPhase::Ready && v.settingsState == kSettingsUnsent && !v.settingsCut);
+		CHECK(!SettingsStateText(v.settingsState).empty());
+	}
+
+	// A list the server cut says so; one that fits, and an older server's five-field begin, do not.
+	{
+		Rig r;
+		MakeReady(r);
+		r.client->SettingsPageOpen();
+		std::vector<SettingRow> many;
+		for (uint32_t i = 0; i < kMaxSettingRows + 3; ++i) many.push_back(SettingOf(("K" + std::to_string(i)).c_str(), "1"));
+		FeedSettings(r, many, 21);
+		AdminClient::View v = r.View();
+		CHECK(v.settingsPhase == AdminClient::SettingsPhase::Ready && v.settingsCut && RowsOf(r).size() == kMaxSettingRows);
+		FeedSettings(r, { SettingOf("Speed", "3") }, 22);
+		CHECK(!r.View().settingsCut);
+
+		// The begin record of an older server has five fields and no flag.
+		const std::string US(1, kUS);
+		std::string oldBegin = std::string("settings-begin") + US + "1" + US + kSettingsOk + US + "1" + US + "0000000000000017";
+		r.FeedRaw(oldBegin);
+		r.FeedRaw(EncodeSettings([&] { SettingsList l; l.hash = 23; l.rows = { SettingOf("Speed", "3") }; return l; }())[1]);
+		r.FeedRaw(std::string("settings-end") + US + "1" + US + "1");
+		CHECK(!r.View().settingsCut);
+	}
+
 	// Changed "settings" asks again only while the page is open, and never asks for a snapshot.
 	{
 		Rig r;

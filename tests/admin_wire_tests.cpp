@@ -458,6 +458,8 @@ int main()
 		{ Message m; m.tag = Tag::SettingsEnd; m.settingsCount = 12; Message o = RoundTrip(m); CHECK(o.settingsCount == 12); }
 		{ Message m; m.tag = Tag::SettingsBegin; m.settingsState = kSettingsOk; m.settingsCount = 3; m.settingsHash = 0x0123456789abcdefull;
 		  Message o = RoundTrip(m); CHECK(o.settingsState == "ok" && o.settingsCount == 3 && o.settingsHash == 0x0123456789abcdefull); }
+		{ Message m; m.tag = Tag::SettingsBegin; m.settingsState = kSettingsOk; m.settingsCount = 3; m.settingsCut = true;
+		  Message o = RoundTrip(m); CHECK(o.settingsCut && o.settingsCount == 3); }
 		{ Message m; m.tag = Tag::SettingsBegin; m.settingsState = kSettingsOld; Message o = RoundTrip(m); CHECK(o.settingsState == "old" && o.settingsCount == 0 && o.settingsHash == 0); }
 		{ std::string enc; Message m; m.tag = Tag::SettingsBegin; m.settingsState = "bogus"; CHECK(!Encode(m, enc)); }
 
@@ -530,6 +532,11 @@ int main()
 			CHECK(Decode(std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "32" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage); // unknown flag
 			CHECK(Decode(std::string("setting") + US + "1" + US + "P" + US + "S" + US + "K" + US + "string" + US + "8" + US + "" + US + "" + US + "d" + US + "v" + US + "" + US + "", o) == Decoded::Garbage);  // has-value without secret
 			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff", o) == Decoded::Ok && o.settingsHash == 0xff);
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff", o) == Decoded::Ok && !o.settingsCut);   // five fields: an older server, not cut
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff" + US + "1", o) == Decoded::Ok && o.settingsCut);
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff" + US + "0", o) == Decoded::Ok && !o.settingsCut);
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff" + US + "x", o) == Decoded::Garbage);   // not a flag
+			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000ff" + US + "1" + US + "1", o) == Decoded::Garbage);   // one field too many
 			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "00000000000000FF", o) == Decoded::Garbage);   // upper case
 			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "2" + US + "ff", o) == Decoded::Garbage);                   // short hash
 			CHECK(Decode(std::string("settings-begin") + US + "1" + US + "ok" + US + "513" + US + "00000000000000ff", o) == Decoded::Garbage);   // too many rows
@@ -572,8 +579,17 @@ int main()
 			for (uint32_t i = 0; i < kMaxSettingRows + 40; ++i) { SettingRow s; s.plugin = "P"; s.key = "K" + std::to_string(i); s.type = "string"; many.rows.push_back(s); }
 			msgs = EncodeSettings(many);
 			CHECK(msgs.size() == kMaxSettingRows + 2);
-			CHECK(Decode(msgs.front(), m) == Decoded::Ok && m.settingsCount == kMaxSettingRows);
+			CHECK(Decode(msgs.front(), m) == Decoded::Ok && m.settingsCount == kMaxSettingRows && m.settingsCut);   // and the begin says the list was cut
 			CHECK(Decode(msgs.back(), m) == Decoded::Ok && m.settingsCount == kMaxSettingRows);
+			CHECK(Decode(EncodeSettings(l).front(), m) == Decoded::Ok && !m.settingsCut);
+			SettingsList exact = many; exact.rows.resize(kMaxSettingRows);
+			CHECK(Decode(EncodeSettings(exact).front(), m) == Decoded::Ok && !m.settingsCut);   // exactly the cap is not a cut
+
+			// The unsent state: the server could not encode its list; no rows, its own sentence.
+			SettingsList unsent; unsent.state = kSettingsUnsent;
+			msgs = EncodeSettings(unsent);
+			CHECK(msgs.size() == 2 && Decode(msgs[0], m) == Decoded::Ok && m.settingsState == "unsent" && m.settingsCount == 0 && !m.settingsCut);
+			CHECK(SettingsStateText(kSettingsUnsent) == "The server could not send its settings list.");
 		}
 
 		// An older peer: the new tags are unknown to it (they decode as garbage when the tag is not

@@ -95,6 +95,7 @@ namespace AdminClient
 		SettingsPhase settingsPhase = SettingsPhase::Idle;
 		std::string settingsState;           // the wire state of the list held: ok, old, notready, format, error
 		uint32_t settingsVersion = 0;        // climbs each time a list with other content is swapped in
+		bool settingsCut = false;            // the server had more settings than it sent (an old server never says so)
 		bool settingPending = false;         // a setting.set was sent and its result is awaited
 		std::string settingResult;           // the server's verdict or refusal text for the last setting.set
 		bool settingResultIsError = false;
@@ -218,6 +219,7 @@ namespace AdminClient
 		std::vector<AdminWire::SettingRow> settingsBuilding_;
 		bool haveSettings_ = false;
 		std::string settingsState_;
+		bool settingsCut_ = false;
 		uint64_t settingsHash_ = 0;
 		std::vector<AdminWire::SettingRow> settings_;
 		uint32_t settingsVersion_ = 0;

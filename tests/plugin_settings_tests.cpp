@@ -143,11 +143,11 @@ int main()
 		CHECK(list.settings.size() == 2);
 
 		const Setting& a = list.settings[0];
-		CHECK(a.secret && a.hasValue && std::string(SecretStateText(a)) == "set");
+		CHECK(a.secret && a.hasValue);
 		CHECK(a.value.empty() && a.defaultValue.empty());
 		CHECK(!IsEditable(a));
 		const Setting& e = list.settings[1];
-		CHECK(e.secret && !e.hasValue && std::string(SecretStateText(e)) == "unset");
+		CHECK(e.secret && !e.hasValue);
 		CHECK(!IsEditable(e));
 
 		// Nothing of the marker is left anywhere in the parsed secret.
@@ -169,27 +169,42 @@ int main()
 		CHECK(HashList(u) != HashList(v));
 	}
 
-	// The 767-byte cap.
+	// The 767-byte cap is the wire's constant; the model never cuts a value.
 	{
-		CHECK(kMaxValueBytes == 767);
+		CHECK(AdminWire::kMaxSettingValue == 767);
 		CHECK(FitsCap(std::string(767, 'a')));
 		CHECK(!FitsCap(std::string(768, 'a')));
 		CHECK(FitsCap(""));
-		CHECK(ClipToCap(std::string(767, 'a')).size() == 767);
-		CHECK(ClipToCap(std::string(900, 'a')).size() == 767);
-		CHECK(ClipToCap("short") == "short");
+	}
 
-		// Cut inside a two-byte character: the character goes whole, not half.
-		std::string t(766, 'a');
-		t += "\xC3\xA9";           // bytes 766 and 767: the cut at 767 would split it
-		t += "tail";
-		const std::string clipped = ClipToCap(t);
-		CHECK(clipped.size() == 766 && FitsCap(clipped));
-		// One that ends exactly on the cap keeps its character.
-		std::string u(765, 'a');
-		u += "\xC3\xA9";
-		u += "tail";
-		CHECK(ClipToCap(u).size() == 767);
+	// Our own refusal has its own sentence, apart from the loader's.
+	{
+		CHECK(OwnRefusalText() == "This setting can't be changed from here.");
+		CHECK(OwnRefusalText() != StatusText(kRefused));
+	}
+
+	// The poll baseline: a change after it is noticed once; none before it, none for the same list.
+	{
+		Listing a; a.state = ListState::Ok; a.hash = 11;
+		Listing b = a; b.hash = 12;
+		Listing bad; bad.state = ListState::NotReady;
+		PollBase base;
+		CHECK(!base.Observe(a));            // no baseline yet: the first look only records
+		CHECK(!base.Observe(a));            // the same list: no notice
+		CHECK(base.Observe(b));             // a change
+		CHECK(!base.Observe(b));            // and only once
+		CHECK(base.Observe(bad));           // a state change counts
+		base.Clear();
+		CHECK(!base.Observe(a));
+		// A list answered to an admin is the baseline: a change before the first poll is noticed.
+		PollBase answered;
+		answered.Record(a);
+		CHECK(answered.Observe(b));
+		// After this tool's own set, the new list becomes the baseline: the poll sends nothing more.
+		PollBase own;
+		own.Record(a);
+		own.Record(b);
+		CHECK(!own.Observe(b));
 	}
 
 	// Answer texts: every loader code has its own sentence; none holds a value.

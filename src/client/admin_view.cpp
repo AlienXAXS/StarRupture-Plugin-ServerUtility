@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <iterator>
 #include <set>
 
@@ -440,29 +439,11 @@ namespace AdminView
 		return std::string();
 	}
 
-	static bool ParseNumber(const std::string& t, double& out)
-	{
-		if (t.empty()) return false;
-		char* end = nullptr;
-		out = std::strtod(t.c_str(), &end);
-		return end && *end == '\0';
-	}
-
-	std::string SettingRangeNote(const SettingRow& row, const std::string& text)
-	{
-		if (row.type != "integer" && row.type != "float") return std::string();
-		double v = 0, lo = 0, hi = 0;
-		if (!ParseNumber(text, v)) return std::string();
-		const bool below = ParseNumber(row.min, lo) && v < lo;
-		const bool above = ParseNumber(row.max, hi) && v > hi;
-		return below || above ? "Outside " + SettingRangeText(row) : std::string();
-	}
-
 	bool SettingBoolOn(const std::string& text)
 	{
 		std::string t;
 		for (char c : text) t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-		return t == "true" || t == "1" || t == "yes" || t == "on";
+		return t == "true" || t == "yes" || t == "1";
 	}
 
 	const char* SettingBoolText(bool on) { return on ? "true" : "false"; }
@@ -479,19 +460,10 @@ namespace AdminView
 		return it != edits.end() && it->second != row.value;
 	}
 
-	static std::string ClipValue(const std::string& text)
-	{
-		if (text.size() <= kMaxSettingValue) return text;
-		size_t n = kMaxSettingValue;
-		while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;   // not inside a character
-		return text.substr(0, n);
-	}
-
 	void StageSettingText(SettingEdits& edits, const SettingRow& row, const std::string& text)
 	{
-		const std::string clipped = ClipValue(text);
-		if (clipped == row.value) edits.erase(SettingId(row));
-		else edits[SettingId(row)] = clipped;
+		if (text == row.value) edits.erase(SettingId(row));
+		else edits[SettingId(row)] = text;
 	}
 
 	void PruneSettingEdits(SettingEdits& edits, const std::vector<SettingRow>& rows)

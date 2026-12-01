@@ -326,37 +326,32 @@ int main()
 		CHECK(g.size() == 1 && g[0].rows.size() == 2);
 		CHECK(GroupSettings(rows, "nothing").empty() && GroupSettings({}, "").empty());
 
-		// Range text and the advisory note.
+		// Range text, shown as a plain hint.
 		SettingRow lim = num; lim.min = "1"; lim.max = "50";
 		CHECK(SettingRangeText(lim) == "1 to 50");
 		lim.max.clear();
 		CHECK(SettingRangeText(lim) == "at least 1");
 		lim.min.clear(); lim.max = "50";
 		CHECK(SettingRangeText(lim) == "at most 50" && SettingRangeText(num).empty());
-		lim.min = "1";
-		CHECK(SettingRangeNote(lim, "51") == "Outside 1 to 50" && SettingRangeNote(lim, "0") == "Outside 1 to 50");
-		CHECK(SettingRangeNote(lim, "50").empty() && SettingRangeNote(lim, "abc").empty() && SettingRangeNote(lim, "").empty());
-		SettingRow str = row("PluginA", "Name", "string", "a"); str.min = "1";
-		CHECK(SettingRangeNote(str, "0").empty());   // bounds only count for numbers
 
-		// A boolean reads and writes true / false.
-		CHECK(SettingBoolOn("true") && SettingBoolOn("True") && SettingBoolOn("1") && !SettingBoolOn("false") && !SettingBoolOn(""));
+		// A boolean reads the words the mod loader reads as true (true, yes, 1; any case) and writes true / false.
+		CHECK(SettingBoolOn("true") && SettingBoolOn("True") && SettingBoolOn("1") && SettingBoolOn("yes") && SettingBoolOn("YES"));
+		CHECK(!SettingBoolOn("0") && !SettingBoolOn("false") && !SettingBoolOn("no") && !SettingBoolOn("") && !SettingBoolOn("on"));
 		CHECK(std::string(SettingBoolText(true)) == "true" && std::string(SettingBoolText(false)) == "false");
+		CHECK(SettingBoolOn(SettingBoolText(true)) && !SettingBoolOn(SettingBoolText(false)));
 
-		// Staging: the edit shows, an edit equal to the listed value is dropped, text is capped at 767 bytes.
+		// Staging: the edit shows, an edit equal to the listed value is dropped, text is kept as typed.
 		SettingEdits edits;
 		CHECK(SettingShownText(num, edits) == "3" && !SettingEdited(num, edits));
 		StageSettingText(edits, num, "4");
 		CHECK(SettingShownText(num, edits) == "4" && SettingEdited(num, edits) && SettingApplicable(num, edits));
 		StageSettingText(edits, num, "3");
 		CHECK(edits.empty() && !SettingEdited(num, edits) && !SettingApplicable(num, edits));
+		// Long text is kept whole, never cut; it just cannot be sent past 767 bytes.
+		StageSettingText(edits, num, std::string(kMaxSettingValue, 'x'));
+		CHECK(SettingShownText(num, edits).size() == kMaxSettingValue && SettingApplicable(num, edits));
 		StageSettingText(edits, num, std::string(900, 'x'));
-		CHECK(edits.size() == 1 && SettingShownText(num, edits).size() == kMaxSettingValue && SettingApplicable(num, edits));
-		edits.clear();
-		std::string wide(kMaxSettingValue - 1, 'a');
-		wide += "\xC3\xA9";   // a two-byte character that straddles the cap
-		StageSettingText(edits, num, wide);
-		CHECK(SettingShownText(num, edits) == std::string(kMaxSettingValue - 1, 'a'));   // cut before the character, never inside it
+		CHECK(SettingShownText(num, edits).size() == 900 && SettingEdited(num, edits) && !SettingApplicable(num, edits));
 		edits.clear();
 
 		// A value with a control character or a separator cannot be sent.
