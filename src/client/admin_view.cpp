@@ -411,7 +411,7 @@ namespace AdminView
 	{
 		if (row.secret) return "Secret: set or unset only";
 		if (row.readOnly) return "Read-only";
-		if (row.isLong) return "Long value: edit the plugin's config file";
+		if (row.isLong) return "Edit in the config file";
 		if (!KnownType(row.type)) return "Not editable here";
 		return "";
 	}
