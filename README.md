@@ -37,16 +37,80 @@ Blocks a known exploit in the game's built-in HTTP server that allows unauthenti
 See the [vulnerability announcement](https://wiki.starrupture-utilities.com/en/dedicated-server/Vulnerability-Announcement) for details.
 
 ### Server Admin Window
-An in-game window for managing the server from inside the game. It comes from the client file (`ServerUtility-Client-*.zip`), which is installed on the admin's own PC the same way as the server file.
+An in-game window for managing the server from inside the game. It comes from the client file (`ServerUtility-Client-*.zip`), which is installed on the admin's own PC the same way as the server file. Players who are not admins can open it too and see a read-only view (see [What players see](#what-players-see)).
 
-- **Open it:** press `F6` (the default). The key is the `ToggleKey` setting in the `[Window]` section of `ServerUtility.ini`. Setting `Open=1` in the same section opens the window too.
-- **Become an admin:**
-  1. Join the server.
-  2. In the server's RCON console, run `admin pair <id>` with your player ID. It prints a one-time code that works for 10 minutes.
-  3. In the window, type the code into the pairing box and press **Pair**.
+#### Open it
+Press `F3` to open and close the window. To change the key, edit the `ToggleKey` setting in the `[Window]` section of `ServerUtility.ini`; the new key applies the next time the mod loads. Setting `Open=1` in the same section also opens the window.
 
-### Player Rules View
-With ServerUtility installed, its window shows which mod features the server you're on lets you use. It's read-only.
+<!-- IMAGE: su-admin-open.png | The Server Admin window open in game, on its Mods tab, as an admin sees it -->
+
+#### Become an admin
+You pair your PC with the server once. After that the window opens straight to the admin tabs.
+
+1. The host makes sure you are on the admin list. In the server's RCON console, `player ids` shows each connected player's ID, and `admin add <id>` puts that player on the list. (A server with no admin yet can also be claimed from the prompt a joining player sees; the claim code is in the server log, and `admin code` shows it.)
+2. Join the server with the client installed and open the window. It says the server needs this PC paired and shows a **Pairing code** box.
+3. The host runs `admin pair <id>` in the RCON console with your player ID. The reply shows a one-time code, like `K7PQ4MXR`. It works once and for 10 minutes; running the command again gives a new code and the old one stops working.
+4. The host gives you the code. Type it into the **Pairing code** box and press **Pair**.
+5. The window turns into the admin view. The server remembers your PC, so next time you join you don't need a code.
+
+<!-- IMAGE: su-admin-pair.png | The pairing screen with the Pairing code box and Pair button, as a player who is on the admin list but not yet paired sees it (use a placeholder code) -->
+
+Good to know:
+- After 5 wrong codes the window stops taking codes. Reconnect, or ask the host for a new one.
+- `admin unpair <id>` makes the server forget that admin's PC. A player who is taken off the admin list loses the pairing too.
+- If the server's address changes from the one you paired on, the window asks for a new code.
+
+#### What the admin tabs do
+The tabs are **Mods**, **Players** and, when the server supports it, **Server**.
+
+Changes on the Mods, Players and Server tabs are not sent right away. A changed row gets a `*` in front. Press **Apply** at the bottom (it shows how many changes are waiting) to send them all at once, or **Revert** to drop them and reload what the server has. If someone else changed the server in the meantime, the window says so and refreshes; make your change again.
+
+##### Mods: which mod features players may use
+This is where you choose what players can do with each mod. Each mod on the server has a heading you can open. Inside it is a table with one row per feature, plus a **Whole mod** row at the top that covers every feature of that mod. Each row has a drop-down:
+
+- **Allow**: players can use it.
+- **Deny**: players can't.
+- **Admins only**: only paired admins can use it. (Shown only when the server supports it.)
+- **Default**: you set no rule. The feature follows the **Whole mod** row if you set one, otherwise the choice at the top of the tab. A few features are off for players by default; they read **Admins only (default)**.
+
+A feature's own row wins over the **Whole mod** row. The **Players** column shows how many players on the server have that mod. The box at the top, **Filter mods and features**, narrows the list.
+
+At the top of the tab:
+- **Mods without a rule are**: **Allowed** or **Denied**. It applies to every feature with no rule.
+- **Message shown to refused players**: the text a player sees when a feature is turned off for them.
+
+Rules that name a mod or feature the server doesn't know about are listed at the bottom under **Rules that match no known feature**, each with an **Unset** button.
+
+To turn a feature off for players: open the mod, set its row to **Deny**, press **Apply**. From then on players see that feature as turned off. To let only admins use it, choose **Admins only** instead.
+
+<!-- IMAGE: su-admin-mods.png | Mods tab as an admin: one mod open, the Rule drop-down on one row, one changed row marked with *, the Apply and Revert buttons at the bottom -->
+
+##### Players
+Every player on the server's list, online players first (marked `(online)`). **Filter players** narrows it by name, ID or label. To add a player by ID, type it in **Add a player by ID** and press **Add**; the new entry has nothing turned on until you tick something.
+
+Each row has:
+- **Admin**: lets that player use this window and the admin commands. The last admin can't be removed here; use the RCON console for that.
+- **Exempt rules**: the player is not stopped by any of the mod rules.
+- **Sections**: a button reading **Server rules** or **N chosen**. It opens a list of mod features you can tick for this player. A ticked feature is one that player may use, ahead of the server rules, even if the rules deny it for everyone else. With nothing ticked, the server rules apply to that player as usual.
+- **Mods**: how many mods the player has. Click it to see their names and versions.
+- **Actions**: **Kick** (online players only) asks for an optional reason, then removes the player from the server right away; it does not wait for **Apply**. An admin can't be kicked; take the Admin tick off first. **Remove** deletes the player's entry from the list.
+
+<!-- IMAGE: su-admin-players.png | Players tab as an admin: the player table with the Admin, Exempt rules and Sections columns and the Kick and Remove buttons -->
+
+##### Server
+Shown only when the server supports it. **Stack size** raises every stackable item's stack to the number you type. Press **Set** to use it, or **Off** (or 0) to go back to the game's own sizes. Then press **Apply**.
+
+#### What players see
+A player who is not an admin sees a short, read-only version of the Mods tab. The top says "You are not an admin on this server." If the host set a message, it shows under **Message from the host**. Below it, each mod opens to a table with its features and one word per row in a **For you** column:
+
+- **Allowed**: you can use it on this server.
+- **Turned off**: the server doesn't let you use it.
+
+The **Filter mods and features** box works the same as for admins. There is nothing to click that changes the server.
+
+If the window says "This server does not offer in-game admin.", the server doesn't have the admin tool on. If it says to update the ServerUtility admin client, install the newest client file.
+
+<!-- IMAGE: su-admin-player-view.png | The window as a player who is NOT an admin sees it: not-an-admin line, message from the host, one mod open with Allowed / Turned off rows -->
 
 ### Admin API
 
