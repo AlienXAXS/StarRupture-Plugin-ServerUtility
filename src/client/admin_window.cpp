@@ -340,7 +340,8 @@ namespace
 		if (ui->SmallButton(label)) ui->OpenPopup("##sectionspopup", 0);
 		if (ui->BeginPopup("##sectionspopup", 0))
 		{
-			ui->TextDisabled("Mod features this player may use, ahead of the server rules. Nothing ticked means the server rules apply.");
+			ui->TextDisabled("Mod features this player may use, ahead of the server rules.");
+			ui->TextDisabled("Nothing ticked means the server rules apply.");
 			for (const std::string& key : AdminView::SectionKeys(f.eff))
 			{
 				bool on = false;
