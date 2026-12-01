@@ -35,9 +35,6 @@ namespace PluginSettingsModel
 	// The loader refuses a String of 768 bytes or more; a typed value is cut here.
 	constexpr size_t kMaxValueBytes = 767;
 
-	// The first ModLoader that has the interface behind these calls (level 85).
-	constexpr const char* kMinModLoader = "1.28.0";
-
 	enum class ValueType { Unknown, String, Integer, Float, Boolean, Keybind, Choice };
 
 	struct Plugin
@@ -105,7 +102,7 @@ namespace PluginSettingsModel
 	std::string StatusText(int code);
 
 	// The sentence for a server whose loader has no plugin settings calls: it
-	// names the minimum ModLoader version.
+	// names the ModLoader version to be newer than (AdminWire::kMinModLoader).
 	std::string OlderLoaderText();
 
 	// What the server could get from the loader's list.

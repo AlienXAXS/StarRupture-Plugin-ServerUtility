@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <iterator>
 #include <set>
 
 #include "rcon/commands/word_split.h"
@@ -384,5 +386,132 @@ namespace AdminView
 	{
 		const auto it = in.allowed.find(key);
 		return it != in.allowed.end() && it->second ? "Allowed" : "Turned off";
+	}
+
+	// ---- the "Server plugins" page ----
+
+	std::string SettingId(const SettingRow& row)
+	{
+		return row.plugin + kUS + row.section + kUS + row.key;
+	}
+
+	const char* SecretText(const SettingRow& row) { return row.hasValue ? "set" : "unset"; }
+
+	static bool KnownType(const std::string& t)
+	{
+		return t == "string" || t == "integer" || t == "float" || t == "boolean" || t == "choice";
+	}
+
+	bool SettingEditable(const SettingRow& row)
+	{
+		return !row.secret && !row.readOnly && !row.isLong && KnownType(row.type);
+	}
+
+	const char* SettingLockText(const SettingRow& row)
+	{
+		if (row.secret) return "Secret: set or unset only";
+		if (row.readOnly) return "Read-only";
+		if (row.isLong) return "Long value: edit the plugin's config file";
+		if (!KnownType(row.type)) return "Not editable here";
+		return "";
+	}
+
+	std::vector<SettingGroup> GroupSettings(const std::vector<SettingRow>& rows, const std::string& filter)
+	{
+		std::vector<SettingGroup> groups;
+		for (size_t i = 0; i < rows.size(); ++i)
+		{
+			const SettingRow& r = rows[i];
+			if (!MatchesFilter(r.plugin, filter) && !MatchesFilter(r.section, filter) && !MatchesFilter(r.key, filter)
+				&& !MatchesFilter(r.description, filter)) continue;
+			SettingGroup* g = nullptr;
+			for (SettingGroup& x : groups) if (x.plugin == r.plugin) { g = &x; break; }
+			if (!g) { groups.push_back({ r.plugin, {} }); g = &groups.back(); }
+			g->rows.push_back(i);
+		}
+		return groups;
+	}
+
+	std::string SettingRangeText(const SettingRow& row)
+	{
+		if (!row.min.empty() && !row.max.empty()) return row.min + " to " + row.max;
+		if (!row.min.empty()) return "at least " + row.min;
+		if (!row.max.empty()) return "at most " + row.max;
+		return std::string();
+	}
+
+	static bool ParseNumber(const std::string& t, double& out)
+	{
+		if (t.empty()) return false;
+		char* end = nullptr;
+		out = std::strtod(t.c_str(), &end);
+		return end && *end == '\0';
+	}
+
+	std::string SettingRangeNote(const SettingRow& row, const std::string& text)
+	{
+		if (row.type != "integer" && row.type != "float") return std::string();
+		double v = 0, lo = 0, hi = 0;
+		if (!ParseNumber(text, v)) return std::string();
+		const bool below = ParseNumber(row.min, lo) && v < lo;
+		const bool above = ParseNumber(row.max, hi) && v > hi;
+		return below || above ? "Outside " + SettingRangeText(row) : std::string();
+	}
+
+	bool SettingBoolOn(const std::string& text)
+	{
+		std::string t;
+		for (char c : text) t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return t == "true" || t == "1" || t == "yes" || t == "on";
+	}
+
+	const char* SettingBoolText(bool on) { return on ? "true" : "false"; }
+
+	std::string SettingShownText(const SettingRow& row, const SettingEdits& edits)
+	{
+		const auto it = edits.find(SettingId(row));
+		return it != edits.end() ? it->second : row.value;
+	}
+
+	bool SettingEdited(const SettingRow& row, const SettingEdits& edits)
+	{
+		const auto it = edits.find(SettingId(row));
+		return it != edits.end() && it->second != row.value;
+	}
+
+	static std::string ClipValue(const std::string& text)
+	{
+		if (text.size() <= kMaxSettingValue) return text;
+		size_t n = kMaxSettingValue;
+		while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;   // not inside a character
+		return text.substr(0, n);
+	}
+
+	void StageSettingText(SettingEdits& edits, const SettingRow& row, const std::string& text)
+	{
+		const std::string clipped = ClipValue(text);
+		if (clipped == row.value) edits.erase(SettingId(row));
+		else edits[SettingId(row)] = clipped;
+	}
+
+	void PruneSettingEdits(SettingEdits& edits, const std::vector<SettingRow>& rows)
+	{
+		for (auto it = edits.begin(); it != edits.end();)
+		{
+			bool keep = false;
+			for (const SettingRow& r : rows)
+				if (SettingId(r) == it->first) { keep = SettingEditable(r) && r.value != it->second; break; }
+			it = keep ? std::next(it) : edits.erase(it);
+		}
+	}
+
+	bool SettingApplicable(const SettingRow& row, const SettingEdits& edits)
+	{
+		if (!SettingEditable(row) || !SettingEdited(row, edits)) return false;
+		const std::string& v = edits.find(SettingId(row))->second;
+		if (v.size() > kMaxSettingValue) return false;
+		for (char c : v)
+			if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) return false;   // includes US and RS
+		return true;
 	}
 }

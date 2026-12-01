@@ -160,6 +160,16 @@ std::string CleanText(const std::string& s, size_t max)
 	return r;
 }
 
+std::string SettingsStateText(const std::string& state)
+{
+	if (state == kSettingsOld)
+		return std::string("Plugin settings need a ModLoader newer than ") + kMinModLoader + " on the server.";
+	if (state == kSettingsNotReady) return "The mod loader has not started the plugins yet. Try again in a moment.";
+	if (state == kSettingsFormat) return "The mod loader sent a settings list this server does not understand.";
+	if (state == kSettingsError) return "The server could not read the plugin settings from the mod loader.";
+	return std::string();
+}
+
 namespace
 {
 	constexpr uint32_t kFlagSecret = 1, kFlagRestart = 2, kFlagReadOnly = 4, kFlagHasValue = 8, kFlagLong = 16;

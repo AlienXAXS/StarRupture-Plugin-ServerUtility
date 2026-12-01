@@ -213,9 +213,15 @@ int main()
 	// A loader without the calls: the text names the minimum ModLoader version.
 	{
 		const std::string t = OlderLoaderText();
-		CHECK(t.find(kMinModLoader) != std::string::npos);
-		CHECK(t.find("ModLoader") != std::string::npos);
-		CHECK(std::string(kMinModLoader) == "1.28.0");
+		CHECK(t.find(AdminWire::kMinModLoader) != std::string::npos);
+		CHECK(t.find("a ModLoader newer than ") != std::string::npos);
+		CHECK(std::string(AdminWire::kMinModLoader) == "1.28.0");
+		CHECK(t == "Plugin settings need a ModLoader newer than 1.28.0 on the server.");
+		CHECK(t == AdminWire::SettingsStateText(AdminWire::kSettingsOld));
+		CHECK(AdminWire::SettingsStateText(AdminWire::kSettingsOk).empty());
+		CHECK(AdminWire::SettingsStateText("something-new").empty());
+		CHECK(ListStateText(ListState::Format) == AdminWire::SettingsStateText(AdminWire::kSettingsFormat));
+		CHECK(ListStateText(ListState::Error) == AdminWire::SettingsStateText(AdminWire::kSettingsError));
 	}
 
 	// Interpret: one read of the loader becomes a Listing.

@@ -178,7 +178,7 @@ namespace PluginSettingsModel
 		{
 		case kOk:          return "Saved.";
 		case kUnchanged:   return "That is already the value.";
-		case kNotReady:    return "The mod loader has not started the plugins yet. Try again in a moment.";
+		case kNotReady:    return AdminWire::SettingsStateText(AdminWire::kSettingsNotReady);
 		case kNoPlugin:    return "That plugin is not running on the server.";
 		case kNoSetting:   return "The plugin has no such setting.";
 		case kBadValue:    return "The mod loader does not accept that value for this setting.";
@@ -192,7 +192,7 @@ namespace PluginSettingsModel
 
 	std::string OlderLoaderText()
 	{
-		return std::string("Plugin settings need ModLoader ") + kMinModLoader + " or newer on the server.";
+		return AdminWire::SettingsStateText(AdminWire::kSettingsOld);
 	}
 
 	std::string ListStateText(ListState state)
@@ -201,8 +201,8 @@ namespace PluginSettingsModel
 		{
 		case ListState::Old:      return OlderLoaderText();
 		case ListState::NotReady: return StatusText(kNotReady);
-		case ListState::Format:   return "The mod loader sent a settings list this server does not understand.";
-		case ListState::Error:    return "The server could not read the plugin settings from the mod loader.";
+		case ListState::Format:   return AdminWire::SettingsStateText(AdminWire::kSettingsFormat);
+		case ListState::Error:    return AdminWire::SettingsStateText(AdminWire::kSettingsError);
 		default:                  return std::string();
 		}
 	}

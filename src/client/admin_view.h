@@ -89,4 +89,39 @@ namespace AdminView
 
 	// "1 mod", "2 mods": the noun takes an "s" unless the count is one.
 	std::string CountLabel(size_t count, const char* noun);
+
+	// ---- the "Server plugins" page ----
+	// A setting's identity: plugin, section and key, joined with the unit separator the wire strips from names.
+	std::string SettingId(const AdminWire::SettingRow& row);
+	// A secret shows "set" or "unset" and nothing else.
+	const char* SecretText(const AdminWire::SettingRow& row);
+	// True when the page may offer a text box, box, choice or number for the row: not a secret, not
+	// read-only, not cut on the wire (long), and a type this page knows (not a keybind).
+	bool SettingEditable(const AdminWire::SettingRow& row);
+	// Why the row is not editable ("Secret", "Read-only", "Long value: edit the plugin's config file",
+	// "Not editable here"); empty when it is editable.
+	const char* SettingLockText(const AdminWire::SettingRow& row);
+	// Plugin names in the order the list gives them, each with the indices of its rows that match the
+	// filter (plugin, section, key or description). Plugins with no matching row are left out.
+	struct SettingGroup { std::string plugin; std::vector<size_t> rows; };
+	std::vector<SettingGroup> GroupSettings(const std::vector<AdminWire::SettingRow>& rows, const std::string& filter);
+	// "1 to 50", "at least 1", "at most 50"; empty without a bound.
+	std::string SettingRangeText(const AdminWire::SettingRow& row);
+	// Advisory only (the mod loader decides): "Outside 1 to 50" for a number that is out of the shown range.
+	std::string SettingRangeNote(const AdminWire::SettingRow& row, const std::string& text);
+	// true / false text as a boolean setting's checkbox reads and writes it.
+	bool SettingBoolOn(const std::string& text);
+	const char* SettingBoolText(bool on);
+
+	// The page's own staged edits, keyed by SettingId: the typed text of a row that differs from the list.
+	using SettingEdits = std::map<std::string, std::string>;
+	// The text to show in the row's control: the edit when there is one, else the listed value.
+	std::string SettingShownText(const AdminWire::SettingRow& row, const SettingEdits& edits);
+	bool SettingEdited(const AdminWire::SettingRow& row, const SettingEdits& edits);
+	// Stage typed text: cut to 767 bytes on a character boundary, dropped when it equals the listed value.
+	void StageSettingText(SettingEdits& edits, const AdminWire::SettingRow& row, const std::string& text);
+	// After a new list: drop edits of rows that are gone, no longer editable or now equal to their value.
+	void PruneSettingEdits(SettingEdits& edits, const std::vector<AdminWire::SettingRow>& rows);
+	// Edited, editable and sendable (no control characters, no unit or record separators).
+	bool SettingApplicable(const AdminWire::SettingRow& row, const SettingEdits& edits);
 }

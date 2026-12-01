@@ -272,6 +272,19 @@ namespace AdminClient
 		havePlayerRules_ = false;
 		playerRules_ = PlayerRules();
 		++playerRulesVersion_;
+		settingsPageOpen_ = false;
+		settingsAwait_ = false;
+		settingsNoAnswer_ = false;
+		settingsAssembling_ = false;
+		settingsBuilding_.clear();
+		haveSettings_ = false;
+		settingsState_.clear();
+		settingsHash_ = 0;
+		settings_.clear();
+		++settingsVersion_;
+		settingReqId_ = 0;
+		settingResult_.clear();
+		settingResultIsError_ = false;
 	}
 
 	void Client::OnServerReady()
@@ -298,6 +311,18 @@ namespace AdminClient
 		if (status_ == Status::Waiting && helloSent_ && !haveHeldChallenge_ && now - helloAt_ >= kHelloTimeoutSeconds)
 			status_ = Status::NoInGameAdmin;
 		if (assembling_ && now - assemblyAt_ >= kSnapshotTimeoutSeconds) AbortSnapshot();
+		if (settingsAwait_ && now - settingsAskedAt_ >= kSettingsTimeoutSeconds)
+		{
+			settingsAwait_ = false;
+			if (!haveSettings_) settingsNoAnswer_ = true;   // an older server drops the request: say so, stop waiting
+		}
+		if (settingsAssembling_ && now - settingsAssemblyAt_ >= kSettingsTimeoutSeconds) AbortSettings();
+		if (settingReqId_ != 0 && now - settingSentAt_ >= kSettingTimeoutSeconds)
+		{
+			settingReqId_ = 0;
+			settingResult_ = "No answer from the server. Try again.";
+			settingResultIsError_ = true;
+		}
 		if (haveHeldChallenge_ && now - heldAt_ >= kPairTimeoutSeconds)
 		{
 			haveHeldChallenge_ = false;
@@ -329,6 +354,14 @@ namespace AdminClient
 		out.havePlayerRules = havePlayerRules_;
 		out.playerRules = playerRules_;
 		out.playerRulesVersion = playerRulesVersion_;
+		out.settingsPhase = haveSettings_ ? SettingsPhase::Ready
+			: settingsNoAnswer_ ? SettingsPhase::NoAnswer
+			: settingsAwait_ || settingsAssembling_ ? SettingsPhase::Loading : SettingsPhase::Idle;
+		out.settingsState = settingsState_;
+		out.settingsVersion = settingsVersion_;
+		out.settingPending = settingReqId_ != 0;
+		out.settingResult = settingResult_;
+		out.settingResultIsError = settingResultIsError_;
 	}
 
 	void Client::OnPacket(const uint8_t* data, size_t size)
@@ -344,13 +377,19 @@ namespace AdminClient
 		case Tag::Challenge: HandleChallenge(m); break;
 		case Tag::Changed:
 			if (status_ == Status::Ready)
-				SendSnapReq(m.sections == kSectionMods ? kSectionMods : kSectionAll);   // the catalog alone, or everything
+			{
+				// "settings": only the plugin settings list changed, never the revision. Ask again only while
+				// the page is open; opening it asks anyway.
+				if (m.sections == kSectionSettings) { if (SettingsPageIsOpen()) RequestSettings(); }
+				else SendSnapReq(m.sections == kSectionMods ? kSectionMods : kSectionAll);   // the catalog alone, or everything
+			}
 			break;
 		case Tag::Result: HandleResult(m); break;
 		case Tag::SnapBegin: case Tag::SnapPolicy: case Tag::SnapRule: case Tag::SnapMin: case Tag::SnapDefault: case Tag::SnapAdmins:
 		case Tag::SnapServer: case Tag::SnapMod: case Tag::SnapPlayer: case Tag::SnapEnd:
 			HandleSnapshotPart(m, size); break;
 		case Tag::PlayerRules: HandlePlayerRules(m); break;
+		case Tag::SettingsBegin: case Tag::Setting: case Tag::SettingsEnd: HandleSettings(m); break;
 		default: break;
 		}
 	}
@@ -597,6 +636,14 @@ namespace AdminClient
 	void Client::HandleResult(const Message& m)
 	{
 		if (catalogReqIds_.erase(m.requestId) > 0) return;   // our own catalog push: nothing to show
+		if (settingReqId_ != 0 && m.requestId == settingReqId_)
+		{
+			// The page shows its own verdict line; the batch's line is not touched.
+			settingReqId_ = 0;
+			settingResultIsError_ = m.status != kResultOk;
+			settingResult_ = !m.text.empty() ? m.text : settingResultIsError_ ? "The server did not accept the change." : "Saved.";
+			return;
+		}
 		const bool isApply = applyReqId_ != 0 && m.requestId == applyReqId_;
 		const size_t sent = isApply ? applyCount_ : 0;
 		if (isApply) { applyReqId_ = 0; applyCount_ = 0; }
@@ -732,6 +779,110 @@ namespace AdminClient
 		pendingSecret_ = m.secret;
 		pendingAddress_ = address_;
 		pairAt_ = env_.now ? env_.now() : 0;
+		outbox_.push_back(std::move(enc));
+		return true;
+	}
+
+	// ---- plugin settings ----
+
+	bool Client::SettingsPageIsOpen()
+	{
+		if (settingsPageOpen_ && env_.now && env_.now() - settingsSeenAt_ > kSettingsPageIdleSeconds) settingsPageOpen_ = false;
+		return settingsPageOpen_;
+	}
+
+	void Client::RequestSettings()
+	{
+		Message m;
+		m.tag = Tag::SettingsReq;
+		Send(m);
+		settingsAwait_ = true;
+		settingsAskedAt_ = env_.now ? env_.now() : 0;
+	}
+
+	void Client::SettingsPageOpen()
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		const bool wasOpen = SettingsPageIsOpen();
+		settingsSeenAt_ = env_.now ? env_.now() : 0;
+		settingsPageOpen_ = true;
+		if (!wasOpen && status_ == Status::Ready)
+		{
+			settingsNoAnswer_ = false;
+			RequestSettings();
+		}
+	}
+
+	bool Client::GetSettingRows(uint32_t haveVersion, std::vector<SettingRow>& out)
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		if (haveVersion == settingsVersion_) return false;
+		out = settings_;
+		return true;
+	}
+
+	void Client::AbortSettings()
+	{
+		// A broken answer keeps the list on show; with none yet the page reads as unanswered.
+		settingsAssembling_ = false;
+		settingsBuilding_.clear();
+		if (!haveSettings_) settingsNoAnswer_ = true;
+	}
+
+	void Client::HandleSettings(const Message& m)
+	{
+		if (status_ != Status::Ready) return;
+		const double now = env_.now ? env_.now() : 0;
+		if (m.tag == Tag::SettingsBegin)
+		{
+			settingsAwait_ = false;
+			settingsNoAnswer_ = false;
+			settingsHead_ = m;
+			settingsBuilding_.clear();
+			settingsAssembling_ = m.settingsCount <= kMaxSettingRows;
+			settingsAssemblyAt_ = now;
+			return;
+		}
+		if (!settingsAssembling_) return;
+		if (m.tag == Tag::Setting)
+		{
+			if (settingsBuilding_.size() >= settingsHead_.settingsCount) { AbortSettings(); return; }
+			settingsBuilding_.push_back(m.setting);
+			return;
+		}
+		// settings-end: the count must match what settings-begin promised and what arrived.
+		settingsAssembling_ = false;
+		if (m.settingsCount != settingsHead_.settingsCount || settingsBuilding_.size() != m.settingsCount)
+		{
+			AbortSettings();
+			return;
+		}
+		const bool same = haveSettings_ && settingsState_ == settingsHead_.settingsState && settingsHash_ == settingsHead_.settingsHash
+			&& settings_.size() == settingsBuilding_.size();
+		if (!same)
+		{
+			settingsState_ = settingsHead_.settingsState;
+			settingsHash_ = settingsHead_.settingsHash;
+			settings_ = std::move(settingsBuilding_);
+			++settingsVersion_;
+		}
+		settingsBuilding_.clear();
+		haveSettings_ = true;
+	}
+
+	bool Client::SetSetting(const std::string& plugin, const std::string& section, const std::string& key, const std::string& value)
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		if (status_ != Status::Ready || !haveSettings_ || settingsState_ != kSettingsOk || settingReqId_ != 0) return false;
+		Op op;
+		op.name = "setting.set";
+		op.args = { plugin, section, key, value };
+		std::string enc;
+		if (!EncodeBatch({ op }, nextReqId_, 0, enc)) return false;   // a settings change does not use the ops revision
+		settingReqId_ = nextReqId_++;
+		settingSentAt_ = env_.now ? env_.now() : 0;
+		settingResult_.clear();
+		settingResultIsError_ = false;
 		outbox_.push_back(std::move(enc));
 		return true;
 	}

@@ -40,6 +40,19 @@ namespace AdminClient
 	constexpr double kPairTimeoutSeconds = 10.0;      // no answer to a pair message
 	constexpr const char* kUnknownAddress = "unknown";
 
+	// The "Server plugins" page. It asks for the list when it opens, and again on a Changed "settings"
+	// while it stays open. A server that drops the request (one without plugin settings) never answers.
+	constexpr double kSettingsTimeoutSeconds = 5.0;     // from the request to settings-begin, and settings-begin to settings-end
+	constexpr double kSettingsPageIdleSeconds = 2.0;    // the page counts as closed after this long without a frame
+	constexpr double kSettingTimeoutSeconds = 10.0;     // no answer to a setting.set
+	enum class SettingsPhase
+	{
+		Idle,        // the page has not asked
+		Loading,     // asked, no answer yet
+		NoAnswer,    // asked, nothing came back: an older server
+		Ready        // a list is held (it may carry a state sentence instead of rows)
+	};
+
 	// Rows of a catalog.push, from the mod loader's declared-features text. One row per
 	// feature: "<plugin>\t<version>\t<id>\t<on|off>\t<title>". The header rows (format,
 	// kind, game_cl, loader) and plugin rows are read, not sent; titles are cut to 80 bytes.
@@ -78,6 +91,13 @@ namespace AdminClient
 		bool havePlayerRules = false;        // the server answered this player's rules request (NotAdmin only)
 		AdminWire::PlayerRules playerRules;  // this player's own result per feature, plus the host message
 		uint32_t playerRulesVersion = 0;     // climbs each time playerRules is replaced
+		// Plugin settings page. The rows are not here: GetSettingRows copies them when settingsVersion moves.
+		SettingsPhase settingsPhase = SettingsPhase::Idle;
+		std::string settingsState;           // the wire state of the list held: ok, old, notready, format, error
+		uint32_t settingsVersion = 0;        // climbs each time a list with other content is swapped in
+		bool settingPending = false;         // a setting.set was sent and its result is awaited
+		std::string settingResult;           // the server's verdict or refusal text for the last setting.set
+		bool settingResultIsError = false;
 	};
 
 	class Client
@@ -104,6 +124,14 @@ namespace AdminClient
 		bool Apply();                                      // one batch, base = snapshot revision; false when nothing to send
 		void Revert();                                     // drops staged ops and asks for a fresh snapshot
 		bool Kick(const std::string& playerId, const std::string& reason);   // sent at once
+		// Plugin settings page (render thread). Call every frame the page is drawn: the first call after
+		// an idle spell asks the server for the list. Nothing is sent from here; Flush sends.
+		void SettingsPageOpen();
+		// Copies the held rows when `haveVersion` is not the current settingsVersion; returns true when it did.
+		bool GetSettingRows(uint32_t haveVersion, std::vector<AdminWire::SettingRow>& out);
+		// One setting.set, alone in its batch, sent at once. False when not ready, one is pending, or the
+		// value does not fit (over 767 bytes, or it holds a unit or record separator).
+		bool SetSetting(const std::string& plugin, const std::string& section, const std::string& key, const std::string& value);
 		bool Pair(const std::string& code);                // code empty = claim shortcut
 
 	private:
@@ -118,6 +146,10 @@ namespace AdminClient
 		void RequestPlayerRules();
 		void HandlePlayerRules(const AdminWire::Message& m);
 		void AbortPlayerRules();
+		void HandleSettings(const AdminWire::Message& m);
+		void AbortSettings();
+		bool SettingsPageIsOpen();
+		void RequestSettings();
 		void ResetSession();
 		bool EncodeBatch(const std::vector<AdminWire::Op>& ops, uint32_t reqId, uint32_t base, std::string& out) const;
 		bool SaveSecret(const std::string& serverId, const std::string& address, const std::string& secretHex);
@@ -173,6 +205,26 @@ namespace AdminClient
 		bool havePlayerRules_ = false;
 		AdminWire::PlayerRules playerRules_;           // the list on show; replaced only by a complete reply
 		uint32_t playerRulesVersion_ = 0;
+
+		// Plugin settings, kept apart from the building snapshot.
+		bool settingsPageOpen_ = false;
+		double settingsSeenAt_ = 0;                    // the last frame the page drew
+		bool settingsAwait_ = false;                   // a request went out and settings-begin has not come
+		double settingsAskedAt_ = 0;
+		bool settingsNoAnswer_ = false;
+		bool settingsAssembling_ = false;
+		double settingsAssemblyAt_ = 0;
+		AdminWire::Message settingsHead_;              // the settings-begin of the answer being built
+		std::vector<AdminWire::SettingRow> settingsBuilding_;
+		bool haveSettings_ = false;
+		std::string settingsState_;
+		uint64_t settingsHash_ = 0;
+		std::vector<AdminWire::SettingRow> settings_;
+		uint32_t settingsVersion_ = 0;
+		uint32_t settingReqId_ = 0;                    // 0 = none pending
+		double settingSentAt_ = 0;
+		std::string settingResult_;
+		bool settingResultIsError_ = false;
 
 		std::vector<AdminWire::Op> staged_;
 		uint32_t stagedBase_ = 0;                      // revision the staged ops were made on

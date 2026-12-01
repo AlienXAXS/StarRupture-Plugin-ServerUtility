@@ -96,6 +96,14 @@ namespace AdminWire
 	constexpr const char* kSettingsFormat   = "format";     // the loader's list is in a format the server does not know
 	constexpr const char* kSettingsError    = "error";      // the loader could not list the settings
 
+	// The plugin settings calls come with a ModLoader newer than this one (the release that carries
+	// them has no number yet). The one place the version is written.
+	constexpr const char* kMinModLoader = "1.28.0";
+
+	// The sentence for a SettingsBegin state that carries no rows (old, notready, format, error);
+	// empty for ok and for a state this build does not know. The server and the client page both use it.
+	std::string SettingsStateText(const std::string& state);
+
 	// One plugin setting as it crosses the wire. A secret's value and default are always empty:
 	// the encoder drops them, so only "set" or "unset" (hasValue) is ever sent.
 	struct SettingRow
