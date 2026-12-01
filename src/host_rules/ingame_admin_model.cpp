@@ -367,12 +367,15 @@ namespace InGameAdminModel
 
 	std::vector<Out> Server::OnChanged(const std::string& sections, uint32_t revision)
 	{
+		// A settings-only notice goes to the connections that asked for the list: an older client
+		// does not know the section and would fetch a whole snapshot for it.
+		const bool settingsOnly = sections == AdminWire::kSectionSettings;
 		std::vector<std::pair<ConnId, std::string>> proven;
 		{
 			std::lock_guard<std::mutex> lk(mutex_);
 			for (auto& kv : conns_)
 			{
-				if (kv.second.proven)
+				if (kv.second.proven && (!settingsOnly || kv.second.askedSettings))
 					proven.emplace_back(kv.first, kv.second.id);
 				if (kv.second.silent && kv.second.askedRules && TouchesPlayerRules(sections))
 					kv.second.rulesDirty = true;
@@ -649,13 +652,25 @@ namespace InGameAdminModel
 				return out;
 			if (m.tag != Tag::Snap && m.tag != Tag::Ops && m.tag != Tag::SettingsReq)
 				return out;
+			if (m.tag == Tag::SettingsReq)
+				c.askedSettings = true;
 		}
 
 		// The game-thread work runs outside the model lock.
 		if (m.tag == Tag::Snap)
 			return SnapshotMessages(m.sections);
 		if (m.tag == Tag::SettingsReq)
-			return env_.settings ? AdminWire::EncodeSettings(env_.settings()) : out;
+		{
+			if (!env_.settings) return out;
+			std::vector<std::string> msgs = AdminWire::EncodeSettings(env_.settings());
+			if (msgs.empty())
+			{
+				AdminWire::SettingsList unsent;
+				unsent.state = AdminWire::kSettingsUnsent;
+				msgs = AdminWire::EncodeSettings(unsent);
+			}
+			return msgs;
+		}
 		if (m.tag == Tag::Ops && !m.ops.empty() && m.ops.front().name == "catalog.push")
 			return CatalogPush(conn, m);
 		return RunOps(conn, playerId, who, m);

@@ -10,11 +10,8 @@
 // list is all it reads, and a secret's value is not in the list.
 namespace PluginSettingsGame
 {
-	// True when this server's mod loader has the calls (interface 85). False is the
-	// older-loader state; Read() then answers state Old and Set() does nothing.
-	bool Available();
-
-	// The loader's current list, parsed. State Old without the calls, NotReady before the
+	// The loader's current list, parsed. State Old without the calls (a loader older than
+	// interface 85; Set() then does nothing), NotReady before the
 	// plugins have started, Error for any other loader error.
 	PluginSettingsModel::Listing Read();
 

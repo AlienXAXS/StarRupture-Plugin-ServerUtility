@@ -167,6 +167,7 @@ std::string SettingsStateText(const std::string& state)
 	if (state == kSettingsNotReady) return "The mod loader has not started the plugins yet. Try again in a moment.";
 	if (state == kSettingsFormat) return "The mod loader sent a settings list this server does not understand.";
 	if (state == kSettingsError) return "The server could not read the plugin settings from the mod loader.";
+	if (state == kSettingsUnsent) return "The server could not send its settings list.";
 	return std::string();
 }
 
@@ -242,7 +243,7 @@ namespace
 
 	bool IsSettingsState(const std::string& s)
 	{
-		return s == kSettingsOk || s == kSettingsOld || s == kSettingsNotReady || s == kSettingsFormat || s == kSettingsError;
+		return s == kSettingsOk || s == kSettingsOld || s == kSettingsNotReady || s == kSettingsFormat || s == kSettingsError || s == kSettingsUnsent;
 	}
 }
 
@@ -274,6 +275,7 @@ bool Encode(const Message& m, std::string& out)
 	case Tag::SettingsBegin:
 		if (!IsSettingsState(m.settingsState) || m.settingsCount > kMaxSettingRows) return false;
 		h.push_back(m.settingsState); h.push_back(Num(m.settingsCount)); h.push_back(HashHex(m.settingsHash));
+		h.push_back(m.settingsCut ? "1" : "0");
 		break;
 	case Tag::Setting:
 	{
@@ -457,6 +459,7 @@ std::vector<std::string> EncodeSettings(const SettingsList& list)
 
 	Message b; b.tag = Tag::SettingsBegin; b.settingsState = list.state;
 	b.settingsCount = static_cast<uint32_t>(count); b.settingsHash = ok ? list.hash : 0;
+	b.settingsCut = ok && list.rows.size() > kMaxSettingRows;
 	std::string enc;
 	if (!Encode(b, enc)) return {};
 	out.push_back(enc);
@@ -547,8 +550,9 @@ Decoded Decode(const std::string& data, Message& out)
 		break;
 	case Tag::SettingsReq: ok = n == 2; break;
 	case Tag::SettingsBegin:
-		ok = n == 5 && IsSettingsState(f[2]) && ParseNum(f[3], m.settingsCount) && m.settingsCount <= kMaxSettingRows
-			&& (f[2] == kSettingsOk || m.settingsCount == 0) && ParseHashHex(f[4], m.settingsHash);
+		ok = (n == 5 || n == 6) && IsSettingsState(f[2]) && ParseNum(f[3], m.settingsCount) && m.settingsCount <= kMaxSettingRows
+			&& (f[2] == kSettingsOk || m.settingsCount == 0) && ParseHashHex(f[4], m.settingsHash)
+			&& (n == 5 || ParseBool(f[5], m.settingsCut));
 		m.settingsState = f[2];
 		break;
 	case Tag::Setting:

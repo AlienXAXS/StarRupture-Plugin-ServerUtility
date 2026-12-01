@@ -60,7 +60,7 @@ namespace AdminWire
 	constexpr const char* kResultError   = "error";
 	constexpr const char* kSectionAll = "all";        // also mods, players, versions
 	constexpr const char* kSectionSettings = "settings"; // Changed only: the plugin settings list changed, the revision did not
-	constexpr const char* kSectionMods = "mods";     // Snap: only the mods list. Changed: the catalog changed, the revision did not
+	constexpr const char* kSectionMods = "mods";      // Snap: only the mods list. Changed: the catalog changed, the revision did not
 
 	struct Rule      { std::string key, value; };            // value: allow | deny; "admins" in memory only (on the wire: deny, plus the key in snap-admins)
 	struct MinEntry  { std::string plugin, version; };       // plugin empty = the loader; version may be "wire"
@@ -95,6 +95,7 @@ namespace AdminWire
 	constexpr const char* kSettingsNotReady = "notready";   // the plugins have not started yet
 	constexpr const char* kSettingsFormat   = "format";     // the loader's list is in a format the server does not know
 	constexpr const char* kSettingsError    = "error";      // the loader could not list the settings
+	constexpr const char* kSettingsUnsent   = "unsent";     // the list could not be encoded for the wire
 
 	// The plugin settings calls come with a ModLoader newer than this one (the release that carries
 	// them has no number yet). The one place the version is written.
@@ -124,7 +125,7 @@ namespace AdminWire
 	{
 		std::string state = kSettingsOk;
 		uint64_t    hash = 0;            // of the loader's list text; 0 unless state is ok
-		std::vector<SettingRow> rows;    // only with state ok
+		std::vector<SettingRow> rows;    // only with state ok; past kMaxSettingRows the encoder sends the first ones and says so
 	};
 
 	struct PlayerInfo
@@ -169,7 +170,7 @@ namespace AdminWire
 	//   SnapRule: rules   SnapMin: mins   SnapDefault: keys   SnapAdmins: keys   SnapMod: mod, cont   SnapPlayer: player, cont
 	//   SnapServer: stackSize, stackAvailable
 	//   PlayerRules: part, parts, text (the host message, part 0 only), rulesMod, cont
-	//   SettingsReq: nothing   SettingsBegin: settingsState, settingsCount, settingsHash
+	//   SettingsReq: nothing   SettingsBegin: settingsState, settingsCount, settingsHash, settingsCut
 	//   Setting: setting   SettingsEnd: settingsCount
 	//   SnapEnd: revision, counts      Ops: requestId, baseRevision, ops
 	//   Result: requestId, status, text, revision
@@ -195,6 +196,7 @@ namespace AdminWire
 		std::string settingsState;       // SettingsBegin
 		uint32_t settingsCount = 0;      // SettingsBegin, SettingsEnd
 		uint64_t settingsHash = 0;       // SettingsBegin
+		bool settingsCut = false;        // SettingsBegin: the list had more than kMaxSettingRows rows; only the first are sent
 		SettingRow setting;              // Setting
 	};
 
@@ -215,7 +217,8 @@ namespace AdminWire
 	std::vector<std::string> EncodePlayerRules(const PlayerRules& r);
 
 	// Encode a settings answer as settings-begin, setting*, settings-end. The rows are cut to
-	// kMaxSettingRows and only sent with state ok. Every message is under kMaxMessage.
+	// kMaxSettingRows (settings-begin says so) and only sent with state ok. Every message is under
+	// kMaxMessage. Empty when a message could not be encoded; the caller then answers state unsent.
 	std::vector<std::string> EncodeSettings(const SettingsList& list);
 
 	// Decode. On anything but Ok the output is left empty (WrongProtocol sets only the tag

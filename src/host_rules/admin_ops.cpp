@@ -253,7 +253,7 @@ namespace
 			for (const Setting& s : listing.list.settings)
 				if (s.plugin == op.args[0] && s.section == op.args[1] && s.key == op.args[2]) { found = &s; break; }
 			if (!found) { error = StatusText(kNoSetting); return false; }
-			if (!IsEditable(*found)) { error = StatusText(kRefused); return false; }
+			if (!IsEditable(*found)) { error = OwnRefusalText(); return false; }
 			if (IsLong(*found)) { error = "that setting is too long to change here; edit the plugin's config file"; return false; }
 
 			// The loader judges the value first; nothing is written until every op has passed.

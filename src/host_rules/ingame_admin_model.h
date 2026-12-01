@@ -190,6 +190,7 @@ namespace InGameAdminModel
 			bool        askedRules  = false;
 			bool        rulesDirty  = false;   // something changed since the last reply or push
 			size_t      rulesHash   = 0;       // of the last reply or push, so an equal one is not sent again
+			bool        askedSettings = false; // sent a SettingsReq: only these hear a settings-only Changed
 		};
 		struct Code
 		{

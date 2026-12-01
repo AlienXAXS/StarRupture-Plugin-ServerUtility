@@ -32,9 +32,6 @@ namespace PluginSettingsModel
 	constexpr int kWrongThread  = -7;
 	constexpr int kBusy         = -8;
 
-	// The loader refuses a String of 768 bytes or more; a typed value is cut here.
-	constexpr size_t kMaxValueBytes = 767;
-
 	enum class ValueType { Unknown, String, Integer, Float, Boolean, Keybind, Choice };
 
 	struct Plugin
@@ -88,14 +85,11 @@ namespace PluginSettingsModel
 	// keybind, and a type the model knows.
 	bool IsEditable(const Setting& s);
 
-	// "set" or "unset" for a secret; the model never has the value.
-	const char* SecretStateText(const Setting& s);
-
-	// True when the typed value is within the 767-byte cap.
+	// True when the typed value is within the 767-byte cap (AdminWire::kMaxSettingValue).
 	bool FitsCap(const std::string& value);
 
-	// The value cut to the cap, never inside a UTF-8 character.
-	std::string ClipToCap(const std::string& value);
+	// The sentence for a setting this tool never changes (secret, read-only, keybind, unknown type).
+	std::string OwnRefusalText();
 
 	// A plain sentence for a loader return code (including 0 and 1). An unknown
 	// code gets a generic sentence that names the number. Never holds a value.
@@ -113,6 +107,25 @@ namespace PluginSettingsModel
 		ListState state = ListState::Error;
 		List      list;                  // only with state Ok
 		uint64_t  hash = 0;              // HashList of the text; 0 unless state is Ok
+	};
+
+	// What the server last showed an admin, for the change poll. Record it whenever a list is
+	// answered or announced, so only a change after that point sends a notice.
+	struct PollBase
+	{
+		bool      have = false;
+		ListState state = ListState::Error;
+		uint64_t  hash = 0;
+
+		void Clear() { have = false; }
+		void Record(const Listing& l) { have = true; state = l.state; hash = l.hash; }
+		// True when there is a baseline and the listing differs from it; the listing becomes the baseline.
+		bool Observe(const Listing& l)
+		{
+			const bool changed = have && (l.state != state || l.hash != hash);
+			Record(l);
+			return changed;
+		}
 	};
 
 	// The sentence for a list that cannot be used: Old, NotReady, Format and Error each

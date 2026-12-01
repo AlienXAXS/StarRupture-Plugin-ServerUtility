@@ -13,7 +13,7 @@ static_assert(PluginSettingsModel::kWriteFailed == PLUGIN_CONFIG_ADMIN_WRITE_FAI
 static_assert(PluginSettingsModel::kWrongThread == PLUGIN_CONFIG_ADMIN_WRONG_THREAD, "loader code");
 static_assert(PluginSettingsModel::kBusy        == PLUGIN_CONFIG_ADMIN_BUSY,         "loader code");
 // The loader refuses a String of 768 bytes or more.
-static_assert(PluginSettingsModel::kMaxValueBytes + 1 == 768, "loader value cap");
+static_assert(AdminWire::kMaxSettingValue + 1 == 768, "loader value cap");
 
 namespace PluginSettingsGame
 {
@@ -29,11 +29,6 @@ namespace PluginSettingsGame
 			IPluginHooks* hooks = GetHooks();
 			return hooks && hooks->Engine && hooks->Engine->IsGameThread();
 		}
-	}
-
-	bool Available()
-	{
-		return Accessor() != nullptr;
 	}
 
 	PluginSettingsModel::Listing Read()

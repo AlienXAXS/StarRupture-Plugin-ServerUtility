@@ -153,23 +153,14 @@ namespace PluginSettingsModel
 		return !s.secret && !s.readOnly && s.type != ValueType::Keybind && s.type != ValueType::Unknown;
 	}
 
-	const char* SecretStateText(const Setting& s)
-	{
-		return s.hasValue ? "set" : "unset";
-	}
-
 	bool FitsCap(const std::string& value)
 	{
-		return value.size() <= kMaxValueBytes;
+		return value.size() <= AdminWire::kMaxSettingValue;
 	}
 
-	std::string ClipToCap(const std::string& value)
+	std::string OwnRefusalText()
 	{
-		if (value.size() <= kMaxValueBytes) return value;
-		size_t n = kMaxValueBytes;
-		// Back up over continuation bytes (10xxxxxx) so a character is not split.
-		while (n > 0 && (static_cast<unsigned char>(value[n]) & 0xC0) == 0x80) --n;
-		return value.substr(0, n);
+		return "This setting can't be changed from here.";
 	}
 
 	std::string StatusText(int code)

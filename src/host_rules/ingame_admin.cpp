@@ -60,9 +60,7 @@ namespace InGameAdmin
 		// The plugin settings poll (game thread only): the list as it was when last looked at.
 		constexpr uint64_t                        kSettingsPollMs = 3000;
 		uint64_t                                  g_settingsPolledMs = 0;
-		bool                                      g_settingsHaveBase = false;
-		PluginSettingsModel::ListState            g_settingsState = PluginSettingsModel::ListState::Error;
-		uint64_t                                  g_settingsHash = 0;
+		PluginSettingsModel::PollBase             g_settingsBase;
 
 		double NowSeconds()
 		{
@@ -285,6 +283,9 @@ namespace InGameAdmin
 		{
 			const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
 			if (!model) return;
+			// A settings notice (an admin's own change or the poll's) is the new baseline: the poll
+			// does not announce the same list a second time.
+			if (sections & AdminOps::kSectionSettings) g_settingsBase.Record(PluginSettingsGame::Read());
 			for (const InGameAdminModel::Out& out : challenges)
 				SendToConnection(out.conn, out.data);
 			for (const InGameAdminModel::Out& out : model->OnChanged(SectionsText(sections), revision))
@@ -387,7 +388,13 @@ namespace InGameAdmin
 		env.snapshot  = &BuildSnapshot;
 		env.runOps    = &RunOps;
 		env.playerRules = &BuildPlayerRules;
-		env.settings  = [] { return PluginSettingsModel::ToWire(PluginSettingsGame::Read()); };
+		env.settings  = []
+		{
+			// What the admin is shown is the poll's baseline: a change after this answer is announced.
+			const PluginSettingsModel::Listing now = PluginSettingsGame::Read();
+			g_settingsBase.Record(now);
+			return PluginSettingsModel::ToWire(now);
+		};
 		env.catalogPush = [](const std::vector<std::string>& rows)
 		{
 			// The mods list only; the ops revision stays. A paced batch is many messages, so the
@@ -454,15 +461,10 @@ namespace InGameAdmin
 		g_settingsPolledMs = nowMs;
 		if (!model->AnyProven())
 		{
-			g_settingsHaveBase = false;
+			g_settingsBase.Clear();
 			return;
 		}
-		const PluginSettingsModel::Listing now = PluginSettingsGame::Read();
-		const bool changed = g_settingsHaveBase && (now.state != g_settingsState || now.hash != g_settingsHash);
-		g_settingsHaveBase = true;
-		g_settingsState = now.state;
-		g_settingsHash = now.hash;
-		if (changed) AdminOps::NoteSettingsChanged();
+		if (g_settingsBase.Observe(PluginSettingsGame::Read())) AdminOps::NoteSettingsChanged();
 	}
 
 	void NoteRulesChanged(void* playerController)
