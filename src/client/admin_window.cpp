@@ -335,12 +335,12 @@ namespace
 	{
 		IModLoaderImGui* ui = f.ui;
 		char label[32];
-		if (flags.sections.empty()) std::snprintf(label, sizeof(label), "All##sections");
+		if (flags.sections.empty()) std::snprintf(label, sizeof(label), "Server rules##sections");
 		else std::snprintf(label, sizeof(label), "%zu chosen##sections", flags.sections.size());
 		if (ui->SmallButton(label)) ui->OpenPopup("##sectionspopup", 0);
 		if (ui->BeginPopup("##sectionspopup", 0))
 		{
-			ui->TextDisabled("Sections this admin may change. None ticked means all.");
+			ui->TextDisabled("Mod features this player may use, ahead of the server rules. Nothing ticked means the server rules apply.");
 			for (const std::string& key : AdminView::SectionKeys(f.eff))
 			{
 				bool on = false;
