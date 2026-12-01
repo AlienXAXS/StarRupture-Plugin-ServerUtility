@@ -66,6 +66,12 @@ namespace
 
 		// Server tab, filled the same way.
 		MinBox stackSize;
+
+		// Server plugins tab: the rows copied from the client, and the typed text not yet applied.
+		std::vector<SettingRow> settingRows;
+		uint32_t settingRowsVersion = 0;
+		AdminView::SettingEdits settingEdits;
+		char settingFilter[64] = {};
 	};
 	UiState g_ui;
 
@@ -550,6 +556,148 @@ namespace
 		ui->EndDisabled();
 	}
 
+	// Server plugins tab: the plugins' own settings, read from and written through the server's mod loader.
+	// The page keeps its own staged text per setting; Apply sends that one setting alone.
+	void DrawSettingControl(Frame& f, const SettingRow& row)
+	{
+		IModLoaderImGui* ui = f.ui;
+		if (row.secret)
+		{
+			ui->AlignTextToFramePadding();
+			ui->Text(AdminView::SecretText(row));
+			return;
+		}
+		if (!AdminView::SettingEditable(row))
+		{
+			ui->AlignTextToFramePadding();
+			if (row.value.empty()) ui->TextDisabled("(empty)");
+			else ui->TextWrapped(row.value.c_str());
+			return;
+		}
+		const std::string shown = AdminView::SettingShownText(row, g_ui.settingEdits);
+		if (row.type == "boolean")
+		{
+			bool on = AdminView::SettingBoolOn(shown);
+			if (ui->Checkbox("##value", &on)) AdminView::StageSettingText(g_ui.settingEdits, row, AdminView::SettingBoolText(on));
+			return;
+		}
+		ui->SetNextItemWidth(-FLT_MIN);
+		if (row.type == "choice")
+		{
+			if (ui->BeginCombo("##value", shown.c_str()))
+			{
+				for (const std::string& choice : row.choices)
+					if (ui->Selectable(choice.c_str(), choice == shown)) AdminView::StageSettingText(g_ui.settingEdits, row, choice);
+				ui->EndCombo();
+			}
+			return;
+		}
+		char text[kMaxSettingValue + 1];
+		std::snprintf(text, sizeof(text), "%s", shown.c_str());
+		const std::string range = AdminView::SettingRangeText(row);
+		if (ui->InputTextWithHint("##value", range.c_str(), text, sizeof(text)))
+			AdminView::StageSettingText(g_ui.settingEdits, row, text);
+		const std::string note = AdminView::SettingRangeNote(row, shown);
+		if (!note.empty()) ui->TextColored(1.0f, 0.8f, 0.3f, 1.0f, note.c_str());
+	}
+
+	void DrawSettingRow(Frame& f, const SettingRow& row)
+	{
+		IModLoaderImGui* ui = f.ui;
+		ui->TableNextRow(0, 0.0f);
+		ui->PushIDStr(AdminView::SettingId(row).c_str());
+		ui->TableNextColumn();
+		ui->AlignTextToFramePadding();
+		const std::string name = row.section.empty() ? row.key : row.section + " / " + row.key;
+		ui->Text(Marked(AdminView::SettingEdited(row, g_ui.settingEdits), name).c_str());
+		if (row.restart) ui->TextDisabled("Takes effect after a restart");
+		if (!row.description.empty()) ui->TextWrapped(row.description.c_str());
+		ui->TableNextColumn();
+		DrawSettingControl(f, row);
+		ui->TableNextColumn();
+		const char* lock = AdminView::SettingLockText(row);
+		if (*lock)
+		{
+			ui->AlignTextToFramePadding();
+			ui->TextDisabled(lock);
+		}
+		else if (AdminView::SettingEdited(row, g_ui.settingEdits))
+		{
+			if (AdminView::SettingApplicable(row, g_ui.settingEdits))
+			{
+				ui->BeginDisabled(f.view.settingPending);
+				if (ui->Button("Apply"))
+					f.client->SetSetting(row.plugin, row.section, row.key, AdminView::SettingShownText(row, g_ui.settingEdits));
+				ui->EndDisabled();
+			}
+			else
+			{
+				ui->AlignTextToFramePadding();
+				ui->TextDisabled("This value cannot be sent");
+			}
+		}
+		ui->PopID();
+	}
+
+	void DrawSettingsTab(Frame& f)
+	{
+		IModLoaderImGui* ui = f.ui;
+		f.client->SettingsPageOpen();
+		if (f.client->GetSettingRows(g_ui.settingRowsVersion, g_ui.settingRows))
+		{
+			g_ui.settingRowsVersion = f.view.settingsVersion;
+			AdminView::PruneSettingEdits(g_ui.settingEdits, g_ui.settingRows);
+		}
+		switch (f.view.settingsPhase)
+		{
+		case AdminClient::SettingsPhase::Idle:
+		case AdminClient::SettingsPhase::Loading:
+			ui->TextDisabled("Loading the plugin settings...");
+			return;
+		case AdminClient::SettingsPhase::NoAnswer:
+			Message(f, "This server did not answer. It may run a ServerUtility without plugin settings yet.");
+			return;
+		case AdminClient::SettingsPhase::Ready:
+			break;
+		}
+		if (f.view.settingsState != kSettingsOk)
+		{
+			Message(f, SettingsStateText(f.view.settingsState).c_str());
+			return;
+		}
+		ui->TextWrapped("Settings of the plugins on the server. A change is saved by the server's mod loader when you press Apply.");
+		if (f.view.settingPending) ui->TextDisabled("Waiting for the server...");
+		else if (!f.view.settingResult.empty())
+		{
+			if (f.view.settingResultIsError) ui->TextColored(1.0f, 0.4f, 0.4f, 1.0f, f.view.settingResult.c_str());
+			else ui->TextWrapped(f.view.settingResult.c_str());
+		}
+		ui->Separator();
+		ui->SetNextItemWidth(-FLT_MIN);
+		ui->InputTextWithHint("##settingfilter", "Filter plugins and settings", g_ui.settingFilter, sizeof(g_ui.settingFilter));
+		const std::vector<AdminView::SettingGroup> groups = AdminView::GroupSettings(g_ui.settingRows, g_ui.settingFilter);
+		if (groups.empty())
+		{
+			ui->TextDisabled(g_ui.settingRows.empty() ? "No plugin on the server has settings to show." : "No setting matches the filter.");
+			return;
+		}
+		for (const AdminView::SettingGroup& group : groups)
+		{
+			ui->SeparatorText(group.plugin.c_str());
+			ui->PushIDStr(group.plugin.c_str());
+			if (ui->BeginTable("##settings", 3, kTableFlags))
+			{
+				ui->TableSetupColumn("Setting", kColumnWidthStretch, 3.0f);
+				ui->TableSetupColumn("Value", kColumnWidthStretch, 3.0f);
+				ui->TableSetupColumn("Action", kColumnWidthStretch, 1.5f);
+				ui->TableHeadersRow();
+				for (size_t i : group.rows) DrawSettingRow(f, g_ui.settingRows[i]);
+				ui->EndTable();
+			}
+			ui->PopID();
+		}
+	}
+
 	void DrawReady(Frame& f)
 	{
 		IModLoaderImGui* ui = f.ui;
@@ -559,6 +707,7 @@ namespace
 			return;
 		}
 		ResultLine(f);
+		bool settingsTab = false;
 		// The tab bar stays put; each tab scrolls inside its own child, which
 		// leaves one button row at the bottom for Apply and Revert.
 		if (ui->BeginTabBar("##admintabs", 0))
@@ -587,9 +736,17 @@ namespace
 				ui->EndChild();
 				ui->EndTabItem();
 			}
+			if (ui->BeginTabItem("Server plugins", nullptr, 0))
+			{
+				// No Apply bar here: each setting has its own Apply.
+				settingsTab = true;
+				if (ui->BeginChild("##settingsbody", 0.0f, 0.0f, false)) DrawSettingsTab(f);
+				ui->EndChild();
+				ui->EndTabItem();
+			}
 			ui->EndTabBar();
 		}
-		DrawApplyBar(f);
+		if (!settingsTab) DrawApplyBar(f);
 	}
 
 	void DrawStatus(Frame& f)
