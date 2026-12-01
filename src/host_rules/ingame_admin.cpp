@@ -446,7 +446,7 @@ namespace InGameAdmin
 		// has asked for the list (until they disconnect), look at it every few seconds; each admin who holds an older one is told
 		// once. No file is read: the loader answers from memory.
 		const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
-		if (!model || nowMs - g_settingsPolledMs < kSettingsPollMs) return;
+		if (!model || !Enabled() || nowMs - g_settingsPolledMs < kSettingsPollMs) return;
 		g_settingsPolledMs = nowMs;
 		if (model->SettingsNeedPush()) AdminOps::NoteSettingsChanged();
 	}

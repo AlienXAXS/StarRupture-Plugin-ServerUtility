@@ -154,6 +154,12 @@ namespace InGameAdminModel
 
 	void Server::SetProvenLocked(Conn& c, bool proven)
 	{
+		if (!proven)
+		{
+			// A connection that loses proof asks for the settings again once it has proved again.
+			c.askedSettings = false;
+			c.settingsTold = Conn::ListMark{};
+		}
 		if (c.proven == proven) return;
 		c.proven = proven;
 		++provenEpoch_;
@@ -458,8 +464,6 @@ namespace InGameAdminModel
 				c.challenged = false;
 				c.nonce.clear();
 				c.rulesDirty = c.askedRules;   // what was answered was for the old ID
-				c.askedSettings = false;
-				c.settingsTold = Conn::ListMark{};
 			}
 			if (c.proven && !eligible)
 				SetProvenLocked(c, false);
@@ -519,8 +523,6 @@ namespace InGameAdminModel
 				c.nonce.clear();
 				c.askedRules = c.rulesDirty = false;
 				c.rulesHash = 0;
-				c.askedSettings = false;
-				c.settingsTold = Conn::ListMark{};
 				if (!eligible)
 				{
 					GoSilentLocked(c);

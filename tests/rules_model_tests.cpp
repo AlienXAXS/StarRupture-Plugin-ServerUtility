@@ -1,6 +1,6 @@
 // Unit tests of the rules parser and the text it makes for the mod loader.
 // No project file: from a Visual Studio developer prompt, in the repo root:
-//   cl /nologo /EHsc /std:c++17 /Isrc tests\rules_model_tests.cpp src\host_rules\rules_model.cpp src\host_rules\claim_model.cpp src\host_rules\admin_ops.cpp src\host_rules\known_features.cpp src\host_rules\ingame_admin_model.cpp src\host_rules\player_list.cpp src\host_rules\ini_file.cpp src\admin_wire\admin_wire.cpp src\admin_wire\admin_crypto.cpp user32.lib /I<Plugin SDK>\include /Fe:rules_model_tests.exe
+//   cl /nologo /EHsc /std:c++17 /Isrc tests\rules_model_tests.cpp src\host_rules\rules_model.cpp src\host_rules\claim_model.cpp src\host_rules\admin_ops.cpp src\host_rules\known_features.cpp src\host_rules\ingame_admin_model.cpp src\host_rules\plugin_settings_model.cpp src\host_rules\player_list.cpp src\host_rules\ini_file.cpp src\admin_wire\admin_wire.cpp src\admin_wire\admin_crypto.cpp user32.lib /I<Plugin SDK>\include /Fe:rules_model_tests.exe
 //   rules_model_tests.exe
 #include "host_rules/rules_model.h"
 #include "host_rules/claim_model.h"
@@ -726,6 +726,88 @@ static void InGameAdminOpsTests()
 		IgaMakeProven(*s, 1, "p1");
 		AdminWire::Message req; req.tag = Tag::SettingsReq;
 		CHECK(IgaRaw(*s, 1, "p1", req).empty());
+		std::filesystem::remove(path);
+	}
+
+	// A paired-only connection (proven for the rules flags, no Admin) gets no list and is not marked as asking.
+	{
+		IgaEnv e; e.path = path; e.rulesFlagged = { "p1" };
+		uint64_t hash = 1;
+		int reads = 0;
+		e.settings = [&] { ++reads; AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		CHECK(s->IsProven(1));
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		CHECK(IgaRaw(*s, 1, "p1", req).empty() && reads == 0);
+		e.admins = { "p1" };                         // Admin arrives later: it still never asked
+		hash = 2;
+		CHECK(!s->SettingsNeedPush() && reads == 0);
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());
+		std::filesystem::remove(path);
+	}
+
+	// Still proven but no longer an Admin: a setting.set runs nothing.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" }; e.rulesFlagged = { "p1" };
+		int ran = 0;
+		e.runOps = [&](const std::string&, const std::string&, const std::vector<AdminWire::Op>&, uint32_t)
+		{
+			++ran;
+			InGameAdminModel::OpsOutcome o;
+			o.ok = true;
+			return o;
+		};
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		e.admins.clear();
+		CHECK(s->IsProven(1));
+		CHECK(IgaRaw(*s, 1, "p1", IgaOps(1, 0, { { "setting.set", { "Lamps", "Light", "Radius", "20" } } })).empty());
+		CHECK(ran == 0);
+		std::filesystem::remove(path);
+	}
+
+	// A connection that lost every proof flag and proves again hears no settings notice until it asks again.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		e.admins.clear();
+		s->OnPlayersChanged();                       // the pairing is erased
+		CHECK(!s->IsProven(1));
+		IgaRaw(*s, 1, "p1", req);                    // told "none": silent
+		e.admins = { "p1" };
+		CHECK(s->OnPlayersChanged().size() == 1);    // challenged again
+		std::string code, err;
+		CHECK(s->IssueCode("p1", code, err));
+		IgaRaw(*s, 1, "p1", IgaPair(code, kSecretA));
+		CHECK(s->IsProven(1));
+		hash = 2;
+		CHECK(!s->SettingsNeedPush());
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());
+		IgaRaw(*s, 1, "p1", req);                    // asking again opens the list
+		hash = 3;
+		CHECK(s->SettingsNeedPush());
+		std::filesystem::remove(path);
+	}
+
+	// The world ends: nobody is left to push to.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		hash = 2;
+		CHECK(s->SettingsNeedPush());
+		s->OnWorldEnd();
+		CHECK(!s->SettingsNeedPush());
 		std::filesystem::remove(path);
 	}
 
