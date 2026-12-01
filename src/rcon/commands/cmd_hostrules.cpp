@@ -38,7 +38,7 @@ namespace Cmd_HostRules
 			"  hostrules reload                        re-read HostRules.ini\n"
 			"  hostrules known                         the mod features the server has seen players report\n"
 			"  hostrules who <id|number>               what a player's mod loader reported, and its mods\n"
-			"Note: a mod name with a space goes in quotes: hostrules deny \"Best Builder.some_feature\", hostrules modmin \"Best Builder\" 1.2.0\n";
+			"Note: a mod name with a space goes in quotes: hostrules deny \"Example Mod.some_feature\", hostrules modmin \"Example Mod\" 1.2.0\n";
 
 		std::string Error(const std::string& text) { return "Error: " + text + "\n"; }
 
