@@ -630,10 +630,92 @@ static void InGameAdminOpsTests()
 		auto s = MakeIga(e);
 		IgaMakeProven(*s, 1, "p1");
 		AdminWire::Message req; req.tag = Tag::SettingsReq;
-		IgaRaw(*s, 1, "p1", req);
+		const auto reply = IgaDecode(IgaRaw(*s, 1, "p1", req));
+		CHECK(reply.size() == 2 && reply[0].tag == Tag::SettingsBegin && reply[0].settingsState == AdminWire::kSettingsUnsent);
 		CHECK(!s->SettingsNeedPush());
 		hash = 2;
 		CHECK(s->SettingsNeedPush());
+		std::filesystem::remove(path);
+	}
+
+	// An admin who lost the flag gets no notice and is not marked as told; with the flag back, the next poll tells it.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1", "p2" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		IgaMakeProven(*s, 2, "p2");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		IgaRaw(*s, 2, "p2", req);
+		e.admins = { "p1" };                                   // p2 lost the flag
+		hash = 2;
+		CHECK(s->SettingsNeedPush());                          // p1 holds the old list
+		const auto out = s->OnChanged(AdminWire::kSectionSettings, 5);
+		CHECK(out.size() == 1 && out[0].conn == 1);            // p2 is sent nothing
+		CHECK(!s->SettingsNeedPush());                         // p2 is not counted while it has no flag
+		e.admins = { "p1", "p2" };                             // the flag is back on the same connection
+		CHECK(s->SettingsNeedPush());                          // p2 was never told this list
+		const auto back = s->OnChanged(AdminWire::kSectionSettings, 6);
+		CHECK(back.size() == 1 && back[0].conn == 2);
+		CHECK(!s->SettingsNeedPush());
+		std::filesystem::remove(path);
+	}
+
+	// The only admin who asked loses the flag: the poll does not read the loader.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		uint64_t hash = 1;
+		int reads = 0;
+		e.settings = [&] { ++reads; AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		e.admins.clear();
+		hash = 2;
+		reads = 0;
+		CHECK(!s->SettingsNeedPush() && reads == 0);
+		std::filesystem::remove(path);
+	}
+
+	// A hello, a different ID on the connection or a disconnect ends what the connection had asked for.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1", "p2" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		const std::string sid = s->ServerId();
+		auto reprove = [&](uint64_t conn, const std::string& id)
+		{
+			AdminWire::Message prove; prove.tag = Tag::Prove;
+			const std::string nonce = IgaChallenge(*s, conn, id);
+			AdminCrypto::MakeProof(kSecretA, nonce, sid, prove.proof);
+			return IgaRole(IgaSend(*s, conn, id, prove)) == "admin";
+		};
+
+		IgaRaw(*s, 1, "p1", req);
+		CHECK(reprove(1, "p1") && s->IsProven(1));   // a new hello on the same connection
+		hash = 2;
+		CHECK(!s->SettingsNeedPush());               // it has not asked again
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());
+
+		IgaRaw(*s, 1, "p1", req);
+		IgaMakeProven(*s, 1, "p2");                  // another ID arrives on the connection
+		CHECK(s->IsProven(1));
+		hash = 3;
+		CHECK(!s->SettingsNeedPush());
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 6).empty());
+
+		IgaRaw(*s, 1, "p2", req);
+		s->OnDisconnect(1);                          // the number is reused by a new connection
+		CHECK(reprove(1, "p1"));
+		hash = 4;
+		CHECK(!s->SettingsNeedPush());
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 7).empty());
 		std::filesystem::remove(path);
 	}
 

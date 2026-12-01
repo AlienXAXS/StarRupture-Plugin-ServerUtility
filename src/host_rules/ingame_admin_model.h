@@ -160,6 +160,9 @@ namespace InGameAdminModel
 
 		// A change was made (from any front end): the `changed` message for every
 		// connection that is proven and whose ID still has the Admin flag.
+		// A settings-only notice goes only to connections that asked for the list and do not already
+		// hold the current one (its hash and state); a connection sent the notice is then marked as
+		// holding it, one that lost Admin is not.
 		// OnChanged also marks every connection that asked for its rules (rules, players or mods sections).
 		std::vector<Out> OnChanged(const std::string& sections, uint32_t revision);
 

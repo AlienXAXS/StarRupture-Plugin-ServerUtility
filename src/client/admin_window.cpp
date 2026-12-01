@@ -73,6 +73,7 @@ namespace
 		AdminView::SettingEdits settingEdits;
 		std::string settingNotSentId;     // the row whose Apply was refused by the client, with the reason shown in it
 		const char* settingNotSent = "";
+		AdminClient::Status lastStatus = AdminClient::Status::Waiting;   // the link as of the previous frame
 		char settingFilter[64] = {};
 	};
 	UiState g_ui;
@@ -769,8 +770,10 @@ namespace
 
 	void DrawStatus(Frame& f)
 	{
-		// A refused Apply is forgotten while the link is away, so it is gone when the link is back.
-		if (f.view.status != AdminClient::Status::Ready) g_ui.settingNotSentId.clear();
+		// A refused Apply is forgotten when the link is back, not while it is away.
+		if (f.view.status == AdminClient::Status::Ready && g_ui.lastStatus != AdminClient::Status::Ready)
+			g_ui.settingNotSentId.clear();
+		g_ui.lastStatus = f.view.status;
 		switch (f.view.status)
 		{
 		case AdminClient::Status::Waiting:

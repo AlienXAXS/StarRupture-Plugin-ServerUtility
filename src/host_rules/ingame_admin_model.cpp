@@ -383,10 +383,7 @@ namespace InGameAdminModel
 				if (kv.second.proven && settingsOnly)
 				{
 					if (kv.second.askedSettings && !(env_.settings && kv.second.settingsTold.Is(current)))
-					{
 						proven.emplace_back(kv.first, kv.second.id);
-						if (env_.settings) kv.second.settingsTold.Record(current);
-					}
 				}
 				else if (kv.second.proven)
 					proven.emplace_back(kv.first, kv.second.id);
@@ -402,14 +399,28 @@ namespace InGameAdminModel
 		std::vector<Out> out;
 		if (!AdminWire::Encode(m, wire))
 			return out;
+		// Still an Admin, read now and outside the lock (the player list has its own).
+		std::vector<ConnId> sentTo;
 		for (const auto& p : proven)
-			if (env_.isAdmin && env_.isAdmin(p.second))   // still an Admin, read now
+			if (env_.isAdmin && env_.isAdmin(p.second))
 			{
+				sentTo.push_back(p.first);
 				if (t_afterResult && p.first == t_originConn)
 					t_afterResult->push_back(wire);   // goes out after this connection's result
 				else
 					out.push_back(Out{ p.first, wire });
 			}
+		// Only a connection that is sent the notice holds the list now: one that lost Admin
+		// hears about it when it gets the flag back.
+		if (settingsOnly && env_.settings && !sentTo.empty())
+		{
+			std::lock_guard<std::mutex> lk(mutex_);
+			for (const ConnId id : sentTo)
+			{
+				const auto it = conns_.find(id);
+				if (it != conns_.end()) it->second.settingsTold.Record(current);
+			}
+		}
 		return out;
 	}
 
@@ -447,6 +458,8 @@ namespace InGameAdminModel
 				c.challenged = false;
 				c.nonce.clear();
 				c.rulesDirty = c.askedRules;   // what was answered was for the old ID
+				c.askedSettings = false;
+				c.settingsTold = Conn::ListMark{};
 			}
 			if (c.proven && !eligible)
 				SetProvenLocked(c, false);
@@ -506,6 +519,8 @@ namespace InGameAdminModel
 				c.nonce.clear();
 				c.askedRules = c.rulesDirty = false;
 				c.rulesHash = 0;
+				c.askedSettings = false;
+				c.settingsTold = Conn::ListMark{};
 				if (!eligible)
 				{
 					GoSilentLocked(c);
@@ -777,18 +792,27 @@ namespace InGameAdminModel
 	bool Server::SettingsNeedPush()
 	{
 		if (!env_.settings) return false;
+		std::vector<std::pair<ConnId, std::string>> asking;
 		{
 			std::lock_guard<std::mutex> lk(mutex_);
-			bool anyAsked = false;
 			for (const auto& kv : conns_)
-				anyAsked = anyAsked || (kv.second.proven && kv.second.askedSettings);
-			if (!anyAsked) return false;   // no list is open: the loader is not read
+				if (kv.second.proven && kv.second.askedSettings)
+					asking.emplace_back(kv.first, kv.second.id);
 		}
+		// Only a connection whose ID still has the Admin flag counts (read outside the lock).
+		std::vector<ConnId> admins;
+		for (const auto& p : asking)
+			if (env_.isAdmin && env_.isAdmin(p.second))
+				admins.push_back(p.first);
+		if (admins.empty()) return false;   // no admin has asked: the loader is not read
 		const AdminWire::SettingsList now = env_.settings();
 		std::lock_guard<std::mutex> lk(mutex_);
-		for (const auto& kv : conns_)
-			if (kv.second.proven && kv.second.askedSettings && !kv.second.settingsTold.Is(now))
+		for (const ConnId id : admins)
+		{
+			const auto it = conns_.find(id);
+			if (it != conns_.end() && !it->second.settingsTold.Is(now))
 				return true;
+		}
 		return false;
 	}
 

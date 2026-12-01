@@ -442,8 +442,8 @@ namespace InGameAdmin
 			for (const InGameAdminModel::Out& out : model->TakeRulesPushes())
 				SendToConnection(out.conn, out.data);
 
-		// The plugin settings change under the loader (a config reload, another tool). While an admin
-		// has the list open, look at it every few seconds; each admin who holds an older one is told
+		// The plugin settings change under the loader (a config reload, another tool). Once an admin
+		// has asked for the list (until they disconnect), look at it every few seconds; each admin who holds an older one is told
 		// once. No file is read: the loader answers from memory.
 		const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
 		if (!model || nowMs - g_settingsPolledMs < kSettingsPollMs) return;
