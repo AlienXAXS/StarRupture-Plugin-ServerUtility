@@ -40,7 +40,7 @@ See the [vulnerability announcement](https://wiki.starrupture-utilities.com/en/d
 An in-game window for managing the server from inside the game. It comes from the client file (`ServerUtility-Client-*.zip`), which is installed on the admin's own PC the same way as the server file. Players who are not admins can open it too and see a read-only view (see [What players see](#what-players-see)).
 
 #### Open it
-Press `F3` to open and close the window. To change the key, edit the `ToggleKey` setting in the `[Window]` section of `ServerUtility.ini`; the new key applies the next time the mod loads. Setting `Open=1` in the same section also opens the window.
+Press `F6` to open and close the window. To change the key, edit the `ToggleKey` setting in the `[Window]` section of `ServerUtility.ini`; the new key applies the next time the mod loads. Setting `Open=1` in the same section also opens the window. F6 is also the default key of DecorationRemover; if you use both, change `ToggleKey` here.
 
 <!-- IMAGE: su-admin-open.png | The Server Admin window open in game, on its Mods tab, as an admin sees it -->
 

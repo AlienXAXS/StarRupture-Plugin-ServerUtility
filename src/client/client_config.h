@@ -11,7 +11,7 @@ namespace ServerUtilityClientConfig
 			"Window",
 			"ToggleKey",
 			ConfigValueType::Keybind,
-			"F3",
+			"F6",
 			"Key that opens and closes the Server Admin window."
 		},
 		{
