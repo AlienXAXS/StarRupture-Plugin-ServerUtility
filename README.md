@@ -71,7 +71,7 @@ This is where you choose what players can do with each mod. Each mod on the serv
 - **Allow**: players can use it.
 - **Deny**: players can't.
 - **Admins only**: only paired admins can use it. (Shown only when the server supports it.)
-- **Default**: you set no rule. The feature follows the **Whole mod** row if you set one, otherwise the choice at the top of the tab. A few features are off for players by default; they read **Admins only (default)**.
+- **Default**: you set no rule. The feature follows the **Whole mod** row if you set one, otherwise the choice at the top of the tab. A few features are off for players by default; they read **Admins only (default)** or **Deny (default)**.
 
 A feature's own row wins over the **Whole mod** row. The **Players** column shows how many players on the server have that mod. The box at the top, **Filter mods and features**, narrows the list.
 
@@ -91,9 +91,9 @@ Every player on the server's list, online players first (marked `(online)`). **F
 Each row has:
 - **Admin**: lets that player use this window and the admin commands. The last admin can't be removed here; use the RCON console for that.
 - **Exempt rules**: the player is not stopped by any of the mod rules.
-- **Sections**: a button reading **Server rules** or **N chosen**. It opens a list of mod features you can tick for this player. A ticked feature is one that player may use, ahead of the server rules, even if the rules deny it for everyone else. With nothing ticked, the server rules apply to that player as usual.
+- **Sections**: a button reading **Server rules** or **N chosen**. It opens a list of mod features you can tick for this player. A ticked feature is one that player may use, ahead of the server rules, even if the rules deny it for everyone else. With nothing ticked, the server rules apply to that player as usual. Sections and Exempt rules take effect once that player has paired (`admin pair <id>`).
 - **Mods**: how many mods the player has. Click it to see their names and versions.
-- **Actions**: **Kick** (online players only) asks for an optional reason, then removes the player from the server right away; it does not wait for **Apply**. An admin can't be kicked; take the Admin tick off first. **Remove** deletes the player's entry from the list.
+- **Actions**: **Kick** (online players only) asks for an optional reason, then removes the player from the server right away; it does not wait for **Apply**. An admin can't be kicked; take the Admin tick off first. **Remove** clears the player's entry from the list.
 
 <!-- IMAGE: su-admin-players.png | Players tab as an admin: the player table with the Admin, Exempt rules and Sections columns and the Kick and Remove buttons -->
 
