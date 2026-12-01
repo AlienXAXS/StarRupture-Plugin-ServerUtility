@@ -229,9 +229,17 @@ jobs:
           Write-Host "Uploading $($assets.Count) asset(s):"
           $assets | ForEach-Object { Write-Host "  $_" }
 
+          # Put UPDATE_NOTES.txt above the generated list when it exists.
+          $notesArgs = @()
+          $notesFile = "$ws\UPDATE_NOTES.txt"
+          if ((Test-Path $notesFile) -and (Get-Content $notesFile | Where-Object { $_.Trim() })) {
+            $notesArgs = @("--notes-file", $notesFile)
+          }
+
           gh release create $tag @assets `
             --title "ServerUtility Plugin $tag" `
             --target "${{ github.sha }}" `
+            @notesArgs `
             --generate-notes
 
       - name: Upload Server build to Nexus Mods
