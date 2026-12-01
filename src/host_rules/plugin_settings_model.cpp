@@ -194,4 +194,127 @@ namespace PluginSettingsModel
 	{
 		return std::string("Plugin settings need ModLoader ") + kMinModLoader + " or newer on the server.";
 	}
+
+	Listing Interpret(bool haveAccessor, int code, const std::string& text)
+	{
+		Listing l;
+		if (!haveAccessor)
+		{
+			l.state = ListState::Old;
+			return l;
+		}
+		if (code == kNotReady)
+		{
+			l.state = ListState::NotReady;
+			return l;
+		}
+		if (code < 0)
+		{
+			l.state = ListState::Error;
+			return l;
+		}
+		List parsed = ParseList(text);
+		if (!parsed.formatOk)
+		{
+			l.state = ListState::Format;
+			return l;
+		}
+		l.state = ListState::Ok;
+		l.list = std::move(parsed);
+		l.hash = HashList(text);
+		return l;
+	}
+
+	namespace
+	{
+		bool HasControl(const std::string& s)
+		{
+			return s.find(AdminWire::kUS) != std::string::npos || s.find(AdminWire::kRS) != std::string::npos;
+		}
+
+		std::string JoinChoices(const std::vector<std::string>& choices)
+		{
+			std::string r;
+			for (size_t i = 0; i < choices.size(); ++i)
+			{
+				if (i) r += '|';
+				r += choices[i];
+			}
+			return r;
+		}
+	}
+
+	bool IsLong(const Setting& s)
+	{
+		using namespace AdminWire;
+		if (s.plugin.size() > kMaxName || s.section.size() > kMaxName || s.key.size() > kMaxName) return true;
+		if (s.min.size() > kMaxSettingBound || s.max.size() > kMaxSettingBound) return true;
+		if (!s.secret && (s.defaultValue.size() > kMaxSettingText || s.value.size() > kMaxSettingText)) return true;
+		for (const std::string& c : s.choices)
+			if (c.find('|') != std::string::npos) return true;
+		if (JoinChoices(s.choices).size() > kMaxSettingChoices) return true;
+
+		if (HasControl(s.plugin) || HasControl(s.section) || HasControl(s.key) || HasControl(s.min) || HasControl(s.max)) return true;
+		if (!s.secret && (HasControl(s.defaultValue) || HasControl(s.value))) return true;
+		for (const std::string& c : s.choices)
+			if (HasControl(c)) return true;
+		return false;
+	}
+
+	const char* SettingTypeWord(ValueType type)
+	{
+		switch (type)
+		{
+		case ValueType::String:  return "string";
+		case ValueType::Integer: return "integer";
+		case ValueType::Float:   return "float";
+		case ValueType::Boolean: return "boolean";
+		case ValueType::Keybind: return "keybind";
+		case ValueType::Choice:  return "choice";
+		default:                 return "";
+		}
+	}
+
+	AdminWire::SettingRow ToWire(const Setting& s)
+	{
+		AdminWire::SettingRow r;
+		r.plugin = s.plugin;
+		r.section = s.section;
+		r.key = s.key;
+		r.type = SettingTypeWord(s.type);
+		r.secret = s.secret;
+		r.restart = s.restart;
+		r.readOnly = s.readOnly;
+		r.hasValue = s.secret && s.hasValue;
+		r.isLong = IsLong(s);
+		r.min = s.hasMin ? s.min : std::string();
+		r.max = s.hasMax ? s.max : std::string();
+		if (!s.secret)
+		{
+			r.defaultValue = s.defaultValue;
+			r.value = s.value;
+		}
+		r.choices = s.choices;
+		r.description = s.description;
+		return r;
+	}
+
+	AdminWire::SettingsList ToWire(const Listing& l)
+	{
+		AdminWire::SettingsList w;
+		switch (l.state)
+		{
+		case ListState::Ok:       w.state = AdminWire::kSettingsOk; break;
+		case ListState::Old:      w.state = AdminWire::kSettingsOld; break;
+		case ListState::NotReady: w.state = AdminWire::kSettingsNotReady; break;
+		case ListState::Format:   w.state = AdminWire::kSettingsFormat; break;
+		default:                  w.state = AdminWire::kSettingsError; break;
+		}
+		if (l.state != ListState::Ok) return w;
+		w.hash = l.hash;
+		w.rows.reserve(l.list.settings.size());
+		for (const Setting& s : l.list.settings)
+			w.rows.push_back(ToWire(s));
+		return w;
+	}
 }

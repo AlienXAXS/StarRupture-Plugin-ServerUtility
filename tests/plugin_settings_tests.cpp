@@ -1,7 +1,7 @@
 // Unit tests of the plugin settings model: parsing the loader's settings list, its
 // escapes, the change hash, the answer texts and the value cap.
 // No project file: from a Visual Studio developer prompt, in the repo root:
-//   cl /nologo /EHsc /std:c++17 /Isrc tests\plugin_settings_tests.cpp src\host_rules\plugin_settings_model.cpp /Fe:plugin_settings_tests.exe
+//   cl /nologo /EHsc /std:c++17 /Isrc tests\plugin_settings_tests.cpp src\host_rules\plugin_settings_model.cpp src\admin_wire\admin_wire.cpp /Fe:plugin_settings_tests.exe
 //   plugin_settings_tests.exe
 #include "host_rules/plugin_settings_model.h"
 
@@ -216,6 +216,119 @@ int main()
 		CHECK(t.find(kMinModLoader) != std::string::npos);
 		CHECK(t.find("ModLoader") != std::string::npos);
 		CHECK(std::string(kMinModLoader) == "1.28.0");
+	}
+
+	// Interpret: one read of the loader becomes a Listing.
+	{
+		const std::string text = Row({ "format", "1" }) + Row({ "plugin", "Lamps", "1.2.0" }) +
+			Row({ "setting", "Lamps", "Light", "Radius", "integer", "-", "1", "50", "10", "12", "-", "d" });
+
+		const Listing none = Interpret(false, 0, text);
+		CHECK(none.state == ListState::Old && none.list.settings.empty() && none.hash == 0);
+
+		CHECK(Interpret(true, kNotReady, "").state == ListState::NotReady);
+		CHECK(Interpret(true, kWrongThread, "").state == ListState::Error);
+		CHECK(Interpret(true, kBusy, "").state == ListState::Error);
+
+		const Listing ok = Interpret(true, 0, text);
+		CHECK(ok.state == ListState::Ok && ok.list.settings.size() == 1);
+		CHECK(ok.hash == HashList(text) && ok.hash != 0);
+		CHECK(Interpret(true, static_cast<int>(text.size()), text).hash == ok.hash);
+
+		const Listing fmt = Interpret(true, 0, Row({ "format", "2" }) + Row({ "plugin", "Lamps", "1.2.0" }));
+		CHECK(fmt.state == ListState::Format && fmt.list.settings.empty() && fmt.hash == 0);
+
+		// Changing one value changes the hash; the same text keeps it.
+		std::string changed = text;
+		changed.replace(changed.rfind("12"), 2, "13");
+		CHECK(Interpret(true, 0, changed).hash != ok.hash);
+	}
+
+	// IsLong: what the wire cannot carry whole.
+	{
+		Setting s;
+		s.plugin = "Lamps"; s.section = "Light"; s.key = "Radius"; s.type = ValueType::String;
+		s.value = "ok"; s.defaultValue = "ok";
+		CHECK(!IsLong(s));
+
+		Setting a = s; a.value = std::string(128, 'x');
+		CHECK(!IsLong(a));
+		a.value = std::string(129, 'x');
+		CHECK(IsLong(a));
+
+		Setting b = s; b.defaultValue = std::string(129, 'x');
+		CHECK(IsLong(b));
+
+		Setting c = s; c.key = std::string(65, 'k');
+		CHECK(IsLong(c));
+		c.key = std::string(64, 'k');
+		CHECK(!IsLong(c));
+
+		Setting d = s; d.type = ValueType::Choice; d.choices = { "a", "b|c" };
+		CHECK(IsLong(d));
+		d.choices = { std::string(100, 'a'), std::string(100, 'b') };
+		CHECK(IsLong(d));
+		d.choices = { "day", "night" };
+		CHECK(!IsLong(d));
+
+		Setting e = s; e.hasMin = true; e.min = std::string(33, '1');
+		CHECK(IsLong(e));
+
+		Setting f = s; f.value = std::string("a") + AdminWire::kUS + "b";
+		CHECK(IsLong(f));
+		f.value = std::string("a") + AdminWire::kRS + "b";
+		CHECK(IsLong(f));
+
+		// A secret carries no value, so a long one never makes it long.
+		Setting g = s; g.secret = true; g.value = std::string(500, 'x'); g.defaultValue = std::string(500, 'y');
+		CHECK(!IsLong(g));
+	}
+
+	// Type words and the wire row.
+	{
+		CHECK(std::string(SettingTypeWord(ValueType::String)) == "string");
+		CHECK(std::string(SettingTypeWord(ValueType::Integer)) == "integer");
+		CHECK(std::string(SettingTypeWord(ValueType::Float)) == "float");
+		CHECK(std::string(SettingTypeWord(ValueType::Boolean)) == "boolean");
+		CHECK(std::string(SettingTypeWord(ValueType::Keybind)) == "keybind");
+		CHECK(std::string(SettingTypeWord(ValueType::Choice)) == "choice");
+		CHECK(std::string(SettingTypeWord(ValueType::Unknown)).empty());
+
+		Setting s;
+		s.plugin = "Lamps"; s.section = "Light"; s.key = "Mode"; s.type = ValueType::Choice;
+		s.restart = true; s.hasMin = false; s.hasMax = true; s.max = "9";
+		s.defaultValue = "day"; s.value = "night"; s.choices = { "day", "night" }; s.description = "Which mode";
+		const AdminWire::SettingRow r = ToWire(s);
+		CHECK(r.plugin == "Lamps" && r.section == "Light" && r.key == "Mode" && r.type == "choice");
+		CHECK(r.restart && !r.secret && !r.readOnly && !r.hasValue && !r.isLong);
+		CHECK(r.min.empty() && r.max == "9" && r.defaultValue == "day" && r.value == "night");
+		CHECK(r.choices == std::vector<std::string>({ "day", "night" }) && r.description == "Which mode");
+
+		// A secret keeps only "set" or "unset".
+		Setting sec = s; sec.secret = true; sec.hasValue = true; sec.value = "leak"; sec.defaultValue = "leak";
+		const AdminWire::SettingRow rs = ToWire(sec);
+		CHECK(rs.secret && rs.hasValue && rs.value.empty() && rs.defaultValue.empty());
+		Setting unset = sec; unset.hasValue = false;
+		CHECK(!ToWire(unset).hasValue);
+		Setting plain = s; plain.hasValue = true;
+		CHECK(!ToWire(plain).hasValue);
+
+		Setting lng = s; lng.value = std::string(200, 'x');
+		CHECK(ToWire(lng).isLong);
+	}
+
+	// The wire answer of a Listing.
+	{
+		const std::string text = Row({ "format", "1" }) + Row({ "plugin", "Lamps", "1.2.0" }) +
+			Row({ "setting", "Lamps", "Light", "Radius", "integer", "-", "1", "50", "10", "12", "-", "d" });
+		const AdminWire::SettingsList ok = ToWire(Interpret(true, 0, text));
+		CHECK(ok.state == AdminWire::kSettingsOk && ok.rows.size() == 1 && ok.hash == HashList(text));
+		CHECK(ToWire(Interpret(false, 0, text)).state == AdminWire::kSettingsOld);
+		CHECK(ToWire(Interpret(true, kNotReady, "")).state == AdminWire::kSettingsNotReady);
+		CHECK(ToWire(Interpret(true, kBusy, "")).state == AdminWire::kSettingsError);
+		CHECK(ToWire(Interpret(true, 0, Row({ "format", "9" }))).state == AdminWire::kSettingsFormat);
+		const AdminWire::SettingsList bad = ToWire(Interpret(true, kBusy, ""));
+		CHECK(bad.rows.empty() && bad.hash == 0);
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);

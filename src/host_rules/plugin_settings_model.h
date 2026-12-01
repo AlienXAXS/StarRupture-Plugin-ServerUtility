@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../admin_wire/admin_wire.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -105,4 +107,35 @@ namespace PluginSettingsModel
 	// The sentence for a server whose loader has no plugin settings calls: it
 	// names the minimum ModLoader version.
 	std::string OlderLoaderText();
+
+	// What the server could get from the loader's list.
+	enum class ListState { Ok, Old, NotReady, Format, Error };
+
+	struct Listing
+	{
+		ListState state = ListState::Error;
+		List      list;                  // only with state Ok
+		uint64_t  hash = 0;              // HashList of the text; 0 unless state is Ok
+	};
+
+	// Turns one read of the loader into a Listing. haveAccessor false is a loader
+	// without the calls (Old). Otherwise code is the loader's answer: kNotReady is
+	// NotReady, any other negative code is Error, and a non-negative code means text
+	// holds the list: a format the model does not know is Format, else Ok.
+	Listing Interpret(bool haveAccessor, int code, const std::string& text);
+
+	// True when the wire cannot carry the setting whole: a name over 64 bytes, a
+	// bound over 32, a value or default (a non-secret's) over 128, the joined
+	// choices over 128, a '|' inside a choice, or a US/RS control character in any
+	// of them. Such a setting is shown read-only and is never set from here.
+	bool IsLong(const Setting& s);
+
+	// The lowercase word the wire uses for a type ("" for Unknown).
+	const char* SettingTypeWord(ValueType type);
+
+	// The wire row for a setting; its isLong follows IsLong.
+	AdminWire::SettingRow ToWire(const Setting& s);
+
+	// The wire answer for a Listing (state word, hash, rows only with state Ok).
+	AdminWire::SettingsList ToWire(const Listing& l);
 }
