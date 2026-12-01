@@ -57,10 +57,9 @@ namespace InGameAdmin
 		bool                                      g_worldRegistered = false;
 		KnownFeatures::PushGate                   g_catalogGate;   // game thread only
 
-		// The plugin settings poll (game thread only): the list as it was when last looked at.
+		// The plugin settings poll (game thread only).
 		constexpr uint64_t                        kSettingsPollMs = 3000;
 		uint64_t                                  g_settingsPolledMs = 0;
-		PluginSettingsModel::PollBase             g_settingsBase;
 
 		double NowSeconds()
 		{
@@ -283,9 +282,6 @@ namespace InGameAdmin
 		{
 			const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
 			if (!model) return;
-			// A settings notice (an admin's own change or the poll's) is the new baseline: the poll
-			// does not announce the same list a second time.
-			if (sections & AdminOps::kSectionSettings) g_settingsBase.Record(PluginSettingsGame::Read());
 			for (const InGameAdminModel::Out& out : challenges)
 				SendToConnection(out.conn, out.data);
 			for (const InGameAdminModel::Out& out : model->OnChanged(SectionsText(sections), revision))
@@ -388,13 +384,7 @@ namespace InGameAdmin
 		env.snapshot  = &BuildSnapshot;
 		env.runOps    = &RunOps;
 		env.playerRules = &BuildPlayerRules;
-		env.settings  = []
-		{
-			// What the admin is shown is the poll's baseline: a change after this answer is announced.
-			const PluginSettingsModel::Listing now = PluginSettingsGame::Read();
-			g_settingsBase.Record(now);
-			return PluginSettingsModel::ToWire(now);
-		};
+		env.settings  = [] { return PluginSettingsModel::ToWire(PluginSettingsGame::Read()); };
 		env.catalogPush = [](const std::vector<std::string>& rows)
 		{
 			// The mods list only; the ops revision stays. A paced batch is many messages, so the
@@ -453,18 +443,12 @@ namespace InGameAdmin
 				SendToConnection(out.conn, out.data);
 
 		// The plugin settings change under the loader (a config reload, another tool). While an admin
-		// is proven, look at the list every few seconds; a new state or hash is announced once. No
-		// file is read: the loader answers from memory. The first look after an admin shows up is
-		// only the baseline.
+		// has the list open, look at it every few seconds; each admin who holds an older one is told
+		// once. No file is read: the loader answers from memory.
 		const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
 		if (!model || nowMs - g_settingsPolledMs < kSettingsPollMs) return;
 		g_settingsPolledMs = nowMs;
-		if (!model->AnyProven())
-		{
-			g_settingsBase.Clear();
-			return;
-		}
-		if (g_settingsBase.Observe(PluginSettingsGame::Read())) AdminOps::NoteSettingsChanged();
+		if (model->SettingsNeedPush()) AdminOps::NoteSettingsChanged();
 	}
 
 	void NoteRulesChanged(void* playerController)

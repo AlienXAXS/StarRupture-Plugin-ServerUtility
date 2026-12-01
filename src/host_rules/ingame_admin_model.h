@@ -130,9 +130,10 @@ namespace InGameAdminModel
 		// The same, and the connection's ID as the server reads it now is still the ID it proved.
 		// What a flag that grants something must ask: the ID can change between packets.
 		bool IsProvenAs(ConnId conn, const std::string& currentId) const;
-		// Some connection is proven and its ID still has the Admin flag: someone who could read
-		// the plugin settings is there.
-		bool AnyProven() const;
+		// Game thread, for the settings poll: a proven connection that asked for the plugin settings
+		// holds a list other than the loader's current one. Reads the loader only while one has asked.
+		// The notice itself goes out through OnChanged.
+		bool SettingsNeedPush();
 
 		// RCON `admin pair`: a one-time code for this ID. False with a reason when
 		// the ID has no flag that needs proof. Any thread.
@@ -191,6 +192,16 @@ namespace InGameAdminModel
 			bool        rulesDirty  = false;   // something changed since the last reply or push
 			size_t      rulesHash   = 0;       // of the last reply or push, so an equal one is not sent again
 			bool        askedSettings = false; // sent a SettingsReq: only these hear a settings-only Changed
+			// The settings list this connection was last given (an answer or a notice), by state and hash.
+			struct ListMark
+			{
+				bool        have = false;
+				std::string state;
+				uint64_t    hash = 0;
+				void Record(const AdminWire::SettingsList& l) { have = true; state = l.state; hash = l.hash; }
+				bool Is(const AdminWire::SettingsList& l) const { return have && state == l.state && hash == l.hash; }
+			};
+			ListMark    settingsTold;
 		};
 		struct Code
 		{

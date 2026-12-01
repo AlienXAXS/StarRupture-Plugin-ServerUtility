@@ -183,30 +183,6 @@ int main()
 		CHECK(OwnRefusalText() != StatusText(kRefused));
 	}
 
-	// The poll baseline: a change after it is noticed once; none before it, none for the same list.
-	{
-		Listing a; a.state = ListState::Ok; a.hash = 11;
-		Listing b = a; b.hash = 12;
-		Listing bad; bad.state = ListState::NotReady;
-		PollBase base;
-		CHECK(!base.Observe(a));            // no baseline yet: the first look only records
-		CHECK(!base.Observe(a));            // the same list: no notice
-		CHECK(base.Observe(b));             // a change
-		CHECK(!base.Observe(b));            // and only once
-		CHECK(base.Observe(bad));           // a state change counts
-		base.Clear();
-		CHECK(!base.Observe(a));
-		// A list answered to an admin is the baseline: a change before the first poll is noticed.
-		PollBase answered;
-		answered.Record(a);
-		CHECK(answered.Observe(b));
-		// After this tool's own set, the new list becomes the baseline: the poll sends nothing more.
-		PollBase own;
-		own.Record(a);
-		own.Record(b);
-		CHECK(!own.Observe(b));
-	}
-
 	// Answer texts: every loader code has its own sentence; none holds a value.
 	{
 		const int codes[] = { kOk, kUnchanged, kNotReady, kNoPlugin, kNoSetting, kBadValue, kRefused, kWriteFailed, kWrongThread, kBusy };

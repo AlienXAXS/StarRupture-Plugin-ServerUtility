@@ -93,7 +93,7 @@ namespace AdminClient
 		uint32_t playerRulesVersion = 0;     // climbs each time playerRules is replaced
 		// Plugin settings page. The rows are not here: GetSettingRows copies them when settingsVersion moves.
 		SettingsPhase settingsPhase = SettingsPhase::Idle;
-		std::string settingsState;           // the wire state of the list held: ok, old, notready, format, error
+		std::string settingsState;           // the wire state of the list held: ok, old, notready, format, error, unsent
 		uint32_t settingsVersion = 0;        // climbs each time a list with other content is swapped in
 		bool settingsCut = false;            // the server had more settings than it sent (an old server never says so)
 		bool settingPending = false;         // a setting.set was sent and its result is awaited

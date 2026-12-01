@@ -347,6 +347,16 @@ int main()
 		CHECK(SettingShownText(num, edits) == "4" && SettingEdited(num, edits) && SettingApplicable(num, edits));
 		StageSettingText(edits, num, "3");
 		CHECK(edits.empty() && !SettingEdited(num, edits) && !SettingApplicable(num, edits));
+		// A boolean is compared as a boolean: a row stored as "1" toggled off and on is not edited.
+		SettingRow flag = row("PluginA", "Enabled", "boolean", "1");
+		StageSettingText(edits, flag, SettingBoolText(false));
+		CHECK(SettingEdited(flag, edits) && SettingApplicable(flag, edits));
+		StageSettingText(edits, flag, SettingBoolText(true));
+		CHECK(edits.empty() && !SettingEdited(flag, edits));
+		edits[SettingId(flag)] = "true";   // a staged "true" for a stored "1" is no edit either
+		CHECK(!SettingEdited(flag, edits));
+		PruneSettingEdits(edits, { flag });
+		CHECK(edits.empty());
 		// Long text is kept whole, never cut; it just cannot be sent past 767 bytes.
 		StageSettingText(edits, num, std::string(kMaxSettingValue, 'x'));
 		CHECK(SettingShownText(num, edits).size() == kMaxSettingValue && SettingApplicable(num, edits));

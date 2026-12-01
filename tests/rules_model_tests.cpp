@@ -519,11 +519,9 @@ static void InGameAdminOpsTests()
 			return l;
 		};
 		auto s = MakeIga(e);
-		CHECK(!s->AnyProven());
 		AdminWire::Message req; req.tag = Tag::SettingsReq;
 		CHECK(IgaRaw(*s, 3, "p1", req).empty() && asked == 0);   // unknown connection
 		IgaMakeProven(*s, 1, "p1");
-		CHECK(s->AnyProven());
 		IgaChallenge(*s, 2, "p1");
 		CHECK(IgaRaw(*s, 2, "p1", req).empty() && asked == 0);   // asked, not proven
 		const auto msgs = IgaDecode(IgaRaw(*s, 1, "p1", req));
@@ -534,7 +532,6 @@ static void InGameAdminOpsTests()
 
 		// The Admin flag is read on every message; losing it ends the answer.
 		e.admins.clear();
-		CHECK(!s->AnyProven());
 		IgaRaw(*s, 1, "p1", req);
 		CHECK(asked == 1);
 		std::filesystem::remove(path);
@@ -561,17 +558,82 @@ static void InGameAdminOpsTests()
 	// A settings-only Changed goes only to the connections that asked for the list; other sections go to all.
 	{
 		IgaEnv e; e.path = path; e.admins = { "p1", "p2" };
-		e.settings = [] { return AdminWire::SettingsList(); };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
 		auto s = MakeIga(e);
 		IgaMakeProven(*s, 1, "p1");
 		IgaMakeProven(*s, 2, "p2");
 		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());   // nobody asked yet
 		AdminWire::Message req; req.tag = Tag::SettingsReq;
 		IgaRaw(*s, 2, "p2", req);
-		const auto out = s->OnChanged(AdminWire::kSectionSettings, 6);
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 6).empty());   // it holds this list already
+		hash = 2;
+		const auto out = s->OnChanged(AdminWire::kSectionSettings, 7);
 		CHECK(out.size() == 1 && out[0].conn == 2);
-		CHECK(s->OnChanged("rules,players", 7).size() == 2);
-		CHECK(s->OnChanged("all", 8).size() == 2);
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 8).empty());   // told once
+		CHECK(s->OnChanged("rules,players", 9).size() == 2);
+		CHECK(s->OnChanged("all", 10).size() == 2);
+		std::filesystem::remove(path);
+	}
+
+	// Each admin holds its own list: a second admin's request does not hide a change from the first.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1", "p2" };
+		uint64_t hash = 1;
+		int reads = 0;
+		e.settings = [&] { ++reads; AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		IgaMakeProven(*s, 2, "p2");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		reads = 0;
+		CHECK(!s->SettingsNeedPush() && reads == 0);   // no list is open: the loader is not read
+		IgaRaw(*s, 1, "p1", req);
+		hash = 2;                                      // a plugin config changed
+		IgaRaw(*s, 2, "p2", req);                      // admin B opens the page before the poll
+		CHECK(s->SettingsNeedPush());                  // admin A still holds the old list
+		const auto out = s->OnChanged(AdminWire::kSectionSettings, 5);
+		CHECK(out.size() == 1 && out[0].conn == 1);
+		CHECK(!s->SettingsNeedPush());
+		std::filesystem::remove(path);
+	}
+
+	// An admin's own set, then the poll tick: one Changed per asking connection, none for an old client.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1", "p2", "p3" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		IgaMakeProven(*s, 2, "p2");
+		IgaMakeProven(*s, 3, "p3");   // an older client: never asks for the list
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		IgaRaw(*s, 2, "p2", req);
+		hash = 2;                                                      // the set was applied
+		const auto notice = s->OnChanged(AdminWire::kSectionSettings, 5);   // the immediate notice
+		CHECK(notice.size() == 2 && notice[0].conn != 3 && notice[1].conn != 3);
+		CHECK(!s->SettingsNeedPush());                                 // the poll tick has nothing to add
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).empty());
+		hash = 3;                                                      // a later change under the loader
+		CHECK(s->SettingsNeedPush());
+		CHECK(s->OnChanged(AdminWire::kSectionSettings, 5).size() == 2);
+		CHECK(!s->SettingsNeedPush());
+		std::filesystem::remove(path);
+	}
+
+	// A list that could not be sent is not announced again until it changes.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		uint64_t hash = 1;
+		e.settings = [&hash] { AdminWire::SettingsList l; l.state = "not-a-state"; l.hash = hash; return l; };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		IgaRaw(*s, 1, "p1", req);
+		CHECK(!s->SettingsNeedPush());
+		hash = 2;
+		CHECK(s->SettingsNeedPush());
 		std::filesystem::remove(path);
 	}
 

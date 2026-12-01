@@ -369,13 +369,26 @@ namespace InGameAdminModel
 	{
 		// A settings-only notice goes to the connections that asked for the list: an older client
 		// does not know the section and would fetch a whole snapshot for it.
+		// Each of them is told only when the list differs from the one it last held, and then holds
+		// the current one: another admin's request does not hide a change from this one, and a
+		// change this tool made is not announced a second time by the poll.
 		const bool settingsOnly = sections == AdminWire::kSectionSettings;
+		AdminWire::SettingsList current;
+		if (settingsOnly && env_.settings) current = env_.settings();
 		std::vector<std::pair<ConnId, std::string>> proven;
 		{
 			std::lock_guard<std::mutex> lk(mutex_);
 			for (auto& kv : conns_)
 			{
-				if (kv.second.proven && (!settingsOnly || kv.second.askedSettings))
+				if (kv.second.proven && settingsOnly)
+				{
+					if (kv.second.askedSettings && !(env_.settings && kv.second.settingsTold.Is(current)))
+					{
+						proven.emplace_back(kv.first, kv.second.id);
+						if (env_.settings) kv.second.settingsTold.Record(current);
+					}
+				}
+				else if (kv.second.proven)
 					proven.emplace_back(kv.first, kv.second.id);
 				if (kv.second.silent && kv.second.askedRules && TouchesPlayerRules(sections))
 					kv.second.rulesDirty = true;
@@ -662,7 +675,15 @@ namespace InGameAdminModel
 		if (m.tag == Tag::SettingsReq)
 		{
 			if (!env_.settings) return out;
-			std::vector<std::string> msgs = AdminWire::EncodeSettings(env_.settings());
+			const AdminWire::SettingsList list = env_.settings();
+			{
+				// This connection now holds this list. It is recorded when the encode fails too, so
+				// an "unsent" answer is not repeated every poll until the list changes.
+				std::lock_guard<std::mutex> lk(mutex_);
+				const auto it = conns_.find(conn);
+				if (it != conns_.end()) it->second.settingsTold.Record(list);
+			}
+			std::vector<std::string> msgs = AdminWire::EncodeSettings(list);
 			if (msgs.empty())
 			{
 				AdminWire::SettingsList unsent;
@@ -753,16 +774,21 @@ namespace InGameAdminModel
 		return it != conns_.end() && it->second.proven;
 	}
 
-	bool Server::AnyProven() const
+	bool Server::SettingsNeedPush()
 	{
-		std::vector<std::string> ids;
+		if (!env_.settings) return false;
 		{
 			std::lock_guard<std::mutex> lk(mutex_);
+			bool anyAsked = false;
 			for (const auto& kv : conns_)
-				if (kv.second.proven) ids.push_back(kv.second.id);
+				anyAsked = anyAsked || (kv.second.proven && kv.second.askedSettings);
+			if (!anyAsked) return false;   // no list is open: the loader is not read
 		}
-		for (const std::string& id : ids)
-			if (env_.isAdmin && env_.isAdmin(id)) return true;
+		const AdminWire::SettingsList now = env_.settings();
+		std::lock_guard<std::mutex> lk(mutex_);
+		for (const auto& kv : conns_)
+			if (kv.second.proven && kv.second.askedSettings && !kv.second.settingsTold.Is(now))
+				return true;
 		return false;
 	}
 

@@ -454,15 +454,21 @@ namespace AdminView
 		return it != edits.end() ? it->second : row.value;
 	}
 
+	// A boolean is the same value however the loader spells it ("1" and "true" are both on).
+	static bool SameValue(const SettingRow& row, const std::string& a, const std::string& b)
+	{
+		return row.type == "boolean" ? SettingBoolOn(a) == SettingBoolOn(b) : a == b;
+	}
+
 	bool SettingEdited(const SettingRow& row, const SettingEdits& edits)
 	{
 		const auto it = edits.find(SettingId(row));
-		return it != edits.end() && it->second != row.value;
+		return it != edits.end() && !SameValue(row, it->second, row.value);
 	}
 
 	void StageSettingText(SettingEdits& edits, const SettingRow& row, const std::string& text)
 	{
-		if (text == row.value) edits.erase(SettingId(row));
+		if (SameValue(row, text, row.value)) edits.erase(SettingId(row));
 		else edits[SettingId(row)] = text;
 	}
 
@@ -472,7 +478,7 @@ namespace AdminView
 		{
 			bool keep = false;
 			for (const SettingRow& r : rows)
-				if (SettingId(r) == it->first) { keep = SettingEditable(r) && r.value != it->second; break; }
+				if (SettingId(r) == it->first) { keep = SettingEditable(r) && !SameValue(r, r.value, it->second); break; }
 			it = keep ? std::next(it) : edits.erase(it);
 		}
 	}

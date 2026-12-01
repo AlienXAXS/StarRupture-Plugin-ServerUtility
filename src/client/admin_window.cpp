@@ -613,7 +613,11 @@ namespace
 		if (row.restart) ui->TextDisabled("Takes effect after a restart");
 		if (!row.description.empty()) ui->TextWrapped(row.description.c_str());
 		ui->TableNextColumn();
+		const std::string before = AdminView::SettingShownText(row, g_ui.settingEdits);
 		DrawSettingControl(f, row);
+		// Editing the row ends the reason it was last refused.
+		if (g_ui.settingNotSentId == AdminView::SettingId(row) && AdminView::SettingShownText(row, g_ui.settingEdits) != before)
+			g_ui.settingNotSentId.clear();
 		ui->TableNextColumn();
 		const char* lock = AdminView::SettingLockText(row);
 		if (*lock)
@@ -630,8 +634,14 @@ namespace
 				{
 					const bool sent = f.client->SetSetting(row.plugin, row.section, row.key, AdminView::SettingShownText(row, g_ui.settingEdits));
 					g_ui.settingNotSentId = sent ? std::string() : AdminView::SettingId(row);
-					g_ui.settingNotSent = f.view.settingPending ? "A change is still waiting for the server"
-						: f.view.settingsState != kSettingsOk ? "The server's list is not ready" : "This value cannot be sent";
+					if (!sent)
+					{
+						// f.view is a frame old: ask again for the link as it is now.
+						AdminClient::View now;
+						f.client->GetView(now);
+						g_ui.settingNotSent = now.status != AdminClient::Status::Ready ? "Not connected to the server right now."
+							: "This value cannot be sent";
+					}
 				}
 				ui->EndDisabled();
 				if (g_ui.settingNotSentId == AdminView::SettingId(row)) ui->TextDisabled(g_ui.settingNotSent);
@@ -652,6 +662,7 @@ namespace
 		if (f.client->GetSettingRows(g_ui.settingRowsVersion, g_ui.settingRows))
 		{
 			g_ui.settingRowsVersion = f.view.settingsVersion;
+			g_ui.settingNotSentId.clear();
 			AdminView::PruneSettingEdits(g_ui.settingEdits, g_ui.settingRows);
 		}
 		switch (f.view.settingsPhase)
@@ -758,6 +769,8 @@ namespace
 
 	void DrawStatus(Frame& f)
 	{
+		// A refused Apply is forgotten while the link is away, so it is gone when the link is back.
+		if (f.view.status != AdminClient::Status::Ready) g_ui.settingNotSentId.clear();
 		switch (f.view.status)
 		{
 		case AdminClient::Status::Waiting:

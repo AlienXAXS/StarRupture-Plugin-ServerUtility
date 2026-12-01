@@ -109,25 +109,6 @@ namespace PluginSettingsModel
 		uint64_t  hash = 0;              // HashList of the text; 0 unless state is Ok
 	};
 
-	// What the server last showed an admin, for the change poll. Record it whenever a list is
-	// answered or announced, so only a change after that point sends a notice.
-	struct PollBase
-	{
-		bool      have = false;
-		ListState state = ListState::Error;
-		uint64_t  hash = 0;
-
-		void Clear() { have = false; }
-		void Record(const Listing& l) { have = true; state = l.state; hash = l.hash; }
-		// True when there is a baseline and the listing differs from it; the listing becomes the baseline.
-		bool Observe(const Listing& l)
-		{
-			const bool changed = have && (l.state != state || l.hash != hash);
-			Record(l);
-			return changed;
-		}
-	};
-
 	// The sentence for a list that cannot be used: Old, NotReady, Format and Error each
 	// have their own. Ok has none (empty).
 	std::string ListStateText(ListState state);
