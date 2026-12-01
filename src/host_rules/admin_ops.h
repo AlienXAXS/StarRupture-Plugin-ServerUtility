@@ -2,6 +2,7 @@
 
 #include "rules_model.h"
 #include "player_list.h"
+#include "plugin_settings_model.h"
 
 #include <cstdint>
 #include <functional>
@@ -22,6 +23,7 @@
 //   player.remove <id>                   player.kick <id> <reason>
 //   admin.clear                          rules.reload      players.reload
 //   server.stacksize <0..9999|off>
+//   setting.set <plugin> <section> <key> <value>   (alone in its batch)
 //
 // admin.clear and the two reloads are for RCON and the panel only.
 namespace AdminOps
@@ -67,6 +69,7 @@ namespace AdminOps
 		kSectionPlayers = 4,   // [Players]
 		kSectionMods    = 8,   // the known-features catalog (not part of the ops revision)
 		kSectionServer  = 16,  // the server-wide stack size
+		kSectionSettings = 32, // plugin settings (not part of the ops revision)
 	};
 
 	// What the dispatcher needs from the host. The server's own set is made by
@@ -91,6 +94,11 @@ namespace AdminOps
 		// setStackSize does not offer it: the op is refused as not available.
 		std::function<int()>                                                     getStackSize;
 		std::function<bool(int, const std::string&, std::string&)>               setStackSize;   // size, source for the log, error
+		// The plugin settings the mod loader lists, and one change to them (plugin, section,
+		// key, value, checkOnly; the loader's code back). A backend without them is an older
+		// loader: setting.set is refused with PluginSettingsModel::OlderLoaderText().
+		std::function<PluginSettingsModel::Listing()>                            listSettings;
+		std::function<int(const std::string&, const std::string&, const std::string&, const std::string&, bool)> setSetting;
 	};
 
 	// Check the caller, validate every op, then apply them all (nothing is
@@ -129,4 +137,8 @@ namespace AdminOps
 	// revision and kSectionMods; the revision does not move, so staged applies
 	// stay valid.
 	void NoteCatalogChanged();
+
+	// The plugin settings changed (a poll saw a new list). Listeners hear it with the
+	// current revision and kSectionSettings; the revision does not move.
+	void NoteSettingsChanged();
 }

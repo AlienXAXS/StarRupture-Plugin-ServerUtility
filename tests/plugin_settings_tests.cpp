@@ -331,6 +331,16 @@ int main()
 		CHECK(bad.rows.empty() && bad.hash == 0);
 	}
 
+	// The refusal sentence for each unusable list state.
+	{
+		CHECK(ListStateText(ListState::Ok).empty());
+		CHECK(ListStateText(ListState::Old) == OlderLoaderText());
+		CHECK(ListStateText(ListState::NotReady) == StatusText(kNotReady));
+		CHECK(!ListStateText(ListState::Format).empty());
+		CHECK(!ListStateText(ListState::Error).empty());
+		CHECK(ListStateText(ListState::Format) != ListStateText(ListState::Error));
+	}
+
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

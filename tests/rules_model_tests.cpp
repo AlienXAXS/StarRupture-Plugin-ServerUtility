@@ -13,6 +13,7 @@
 #include "admin/url_match.h"
 #include "admin/admin_json.h"
 #include "host_rules/ingame_admin_model.h"
+#include "host_rules/plugin_settings_model.h"
 #include "admin_wire/admin_wire.h"
 #include "admin_wire/admin_crypto.h"
 #include "client/admin_client.h"   // only its catalog limits are used
@@ -64,6 +65,7 @@ namespace
 		                                           const std::vector<AdminWire::Op>&, uint32_t)> runOps;
 		std::function<void(const std::vector<std::string>&)> catalogPush;
 		std::function<AdminWire::PlayerRules(uint64_t, const std::string&)> playerRules;
+		std::function<AdminWire::SettingsList()> settings;
 	};
 
 	std::unique_ptr<InGameAdminModel::Server> MakeIga(IgaEnv& e)
@@ -82,6 +84,7 @@ namespace
 		env.runOps = e.runOps;
 		env.catalogPush = e.catalogPush;
 		env.playerRules = e.playerRules;
+		env.settings = e.settings;
 		return std::make_unique<InGameAdminModel::Server>(env);
 	}
 
@@ -499,6 +502,51 @@ static void InGameAdminOpsTests()
 		CHECK(IgaRole(IgaDecode(IgaRaw(*s, 1, "p1", snap))) == "none");
 		CHECK(!s->IsProven(1));
 		CHECK(IgaRaw(*s, 1, "p1", snap).empty());
+		std::filesystem::remove(path);
+	}
+
+	// A settings request: a proven admin gets begin, the rows, end; anyone else gets nothing.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		int asked = 0;
+		e.settings = [&asked]
+		{
+			++asked;
+			AdminWire::SettingsList l;
+			l.hash = 0xabcdef;
+			AdminWire::SettingRow r; r.plugin = "Lamps"; r.section = "Light"; r.key = "Radius"; r.type = "integer"; r.value = "10";
+			l.rows.push_back(r);
+			return l;
+		};
+		auto s = MakeIga(e);
+		CHECK(!s->AnyProven());
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		CHECK(IgaRaw(*s, 3, "p1", req).empty() && asked == 0);   // unknown connection
+		IgaMakeProven(*s, 1, "p1");
+		CHECK(s->AnyProven());
+		IgaChallenge(*s, 2, "p1");
+		CHECK(IgaRaw(*s, 2, "p1", req).empty() && asked == 0);   // asked, not proven
+		const auto msgs = IgaDecode(IgaRaw(*s, 1, "p1", req));
+		CHECK(msgs.size() == 3 && asked == 1);
+		CHECK(msgs.size() == 3 && msgs[0].tag == Tag::SettingsBegin && msgs[0].settingsState == AdminWire::kSettingsOk && msgs[0].settingsCount == 1);
+		CHECK(msgs.size() == 3 && msgs[1].tag == Tag::Setting && msgs[1].setting.key == "Radius" && msgs[1].setting.value == "10");
+		CHECK(msgs.size() == 3 && msgs[2].tag == Tag::SettingsEnd && msgs[2].settingsCount == 1);
+
+		// The Admin flag is read on every message; losing it ends the answer.
+		e.admins.clear();
+		CHECK(!s->AnyProven());
+		IgaRaw(*s, 1, "p1", req);
+		CHECK(asked == 1);
+		std::filesystem::remove(path);
+	}
+
+	// No settings source in the env: a proven admin's request gets nothing.
+	{
+		IgaEnv e; e.path = path; e.admins = { "p1" };
+		auto s = MakeIga(e);
+		IgaMakeProven(*s, 1, "p1");
+		AdminWire::Message req; req.tag = Tag::SettingsReq;
+		CHECK(IgaRaw(*s, 1, "p1", req).empty());
 		std::filesystem::remove(path);
 	}
 
@@ -3261,6 +3309,196 @@ int main()
 		const Model denyRow = ParseText({ "[Rules]", "BetterCheats.skills=deny" }, cw);
 		CHECK(std::string(Resolve(ParseText({}, cw), PlayerFlags(), "BetterCheats", "skills").why) == "Only this server's admins can use this.");
 		CHECK(std::string(Resolve(denyRow, PlayerFlags(), "BetterCheats", "skills").why) == "Turned off by this server's rules. Ask the server's admin.");
+	}
+
+	// AdminOps setting.set: refusals, CHECK_ONLY before the set, the audit line, the section.
+	{
+		using namespace AdminOps;
+		using namespace PluginSettingsModel;
+
+		struct SetFake
+		{
+			RulesModel::Model model;
+			std::vector<PlayerList::Entry> list;
+			std::vector<std::string> audit;
+			Listing listing;
+			std::vector<std::string> calls;      // "check" or "set" per setSetting call
+			std::vector<std::string> values;     // the values it was asked for
+			int checkCode = 0, setCode = 0;
+			int reads = 0;
+			unsigned lastSections = 0;
+			uint64_t lastRevision = 0;
+			int heard = 0;
+			Backend be;
+			int handle = 0;
+
+			SetFake()
+			{
+				PlayerList::Entry a; a.id = "adm1"; a.admin = true; list.push_back(a);
+				PlayerList::Entry p; p.id = "ply1"; list.push_back(p);
+				be.getModel = [this] { return model; };
+				be.players = [this] { return list; };
+				be.audit = [this](const std::string& line) { audit.push_back(line); };
+				be.listSettings = [this] { ++reads; return listing; };
+				be.setSetting = [this](const std::string&, const std::string&, const std::string&, const std::string& value, bool checkOnly)
+				{
+					calls.push_back(checkOnly ? "check" : "set");
+					values.push_back(value);
+					return checkOnly ? checkCode : setCode;
+				};
+				handle = AddListener([this](uint64_t rev, unsigned sections) { ++heard; lastRevision = rev; lastSections = sections; });
+			}
+			~SetFake() { RemoveListener(handle); }
+
+			void Add(const char* key, ValueType type, bool secret = false, bool readOnly = false)
+			{
+				Setting s;
+				s.plugin = "Lamps"; s.section = "Light"; s.key = key; s.type = type;
+				s.secret = secret; s.readOnly = readOnly; s.hasValue = secret;
+				listing.state = ListState::Ok;
+				listing.list.settings.push_back(s);
+			}
+		};
+		auto sop = [](std::vector<std::string> a) { return Op{ "setting.set", std::move(a) }; };
+		const Caller rcon = Caller::FromRcon();
+		const Caller adm = Caller::FromPlayer("adm1", "Boss");
+		const Caller ply = Caller::FromPlayer("ply1", "Pat");
+
+		// A good set: CHECK_ONLY first, then the set; the audit line names the setting, not the value.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			const uint64_t before = Revision();
+			const Result r = Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "SECRET-VALUE-12" }) });
+			CHECK(r.ok);
+			CHECK(f.calls == std::vector<std::string>({ "check", "set" }));
+			CHECK(f.values.size() == 2 && f.values[0] == "SECRET-VALUE-12" && f.values[1] == "SECRET-VALUE-12");
+			CHECK(f.audit.size() == 1 && f.audit[0] == "[Admin] 'Boss' (in game) setting.set Lamps.Light.Radius");
+			CHECK(f.audit[0].find("SECRET-VALUE") == std::string::npos);
+			CHECK(r.text.find("SECRET-VALUE") == std::string::npos);
+			// The ops revision does not move; listeners hear the settings section at the current revision.
+			CHECK(Revision() == before && r.revision == before);
+			CHECK(f.heard == 1 && f.lastSections == kSectionSettings && f.lastRevision == before);
+		}
+
+		// RCON may set too.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			CHECK(Apply(f.be, rcon, { sop({ "Lamps", "Light", "Radius", "5" }) }).ok);
+			CHECK(f.audit.size() == 1 && f.audit[0] == "[Admin] (RCON) setting.set Lamps.Light.Radius");
+		}
+
+		// A player who is not an admin is refused before anything is read or set.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			CHECK(!Apply(f.be, ply, { sop({ "Lamps", "Light", "Radius", "5" }) }).ok);
+			CHECK(f.calls.empty() && f.reads == 0 && f.audit.empty());
+		}
+
+		// A failed check means no set, no audit, no notice.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			f.checkCode = kBadValue;
+			const Result r = Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "x" }) });
+			CHECK(!r.ok && r.text == StatusText(kBadValue));
+			CHECK(f.calls == std::vector<std::string>({ "check" }));
+			CHECK(f.audit.empty() && f.heard == 0);
+		}
+
+		// The set itself fails after a good check: failure text, no audit, no notice.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			f.setCode = kWriteFailed;
+			const Result r = Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "5" }) });
+			CHECK(!r.ok && r.text == StatusText(kWriteFailed));
+			CHECK(f.calls == std::vector<std::string>({ "check", "set" }));
+			CHECK(f.audit.empty() && f.heard == 0);
+		}
+
+		// Unchanged: ok with its own text, no audit, no notice.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			f.setCode = kUnchanged;
+			const Result r = Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "5" }) });
+			CHECK(r.ok && r.text == StatusText(kUnchanged));
+			CHECK(f.audit.empty() && f.heard == 0);
+		}
+
+		// Refusals that never reach the loader's set.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			f.Add("Token", ValueType::String, true);
+			f.Add("Locked", ValueType::Integer, false, true);
+			f.Add("Toggle", ValueType::Keybind);
+			f.Add("Odd", ValueType::Unknown);
+			Setting lng;
+			lng.plugin = "Lamps"; lng.section = "Light"; lng.key = "Long"; lng.type = ValueType::String; lng.value = std::string(200, 'x');
+			f.listing.list.settings.push_back(lng);
+
+			auto refused = [&](std::vector<std::string> args, const std::string& text)
+			{
+				const Result r = Apply(f.be, adm, { sop(std::move(args)) });
+				const bool good = !r.ok && (text.empty() || r.text == text);
+				return good && f.calls.empty() && f.audit.empty() && f.heard == 0;
+			};
+			CHECK(refused({ "Lamps", "Light", "Token", "v" }, StatusText(kRefused)));
+			CHECK(refused({ "Lamps", "Light", "Locked", "1" }, StatusText(kRefused)));
+			CHECK(refused({ "Lamps", "Light", "Toggle", "F5" }, StatusText(kRefused)));
+			CHECK(refused({ "Lamps", "Light", "Odd", "1" }, StatusText(kRefused)));
+			CHECK(refused({ "Lamps", "Light", "Long", "1" }, ""));
+			CHECK(refused({ "Lamps", "Light", "Missing", "1" }, StatusText(kNoSetting)));
+			CHECK(refused({ "Nope", "Light", "Radius", "1" }, StatusText(kNoSetting)));
+			CHECK(refused({ "lamps", "light", "radius", "1" }, StatusText(kNoSetting)));   // exact names only
+			CHECK(refused({ "Lamps", "Light", "Radius", std::string(768, 'x') }, ""));
+			CHECK(refused({ "Lamps", "Light", "Radius" }, ""));                              // wrong argument count
+			// 767 bytes goes to the loader.
+			CHECK(Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", std::string(767, 'x') }) }).ok);
+		}
+
+		// Not alone in its batch.
+		{
+			SetFake f;
+			f.Add("Radius", ValueType::Integer);
+			const Result r = Apply(f.be, adm, { Op{ "policy.default", { "deny" } }, sop({ "Lamps", "Light", "Radius", "1" }) });
+			CHECK(!r.ok && f.calls.empty() && f.audit.empty());
+			CHECK(!Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }), sop({ "Lamps", "Light", "Radius", "2" }) }).ok);
+			CHECK(f.calls.empty());
+		}
+
+		// The list is not usable: each state has its own refusal.
+		{
+			SetFake f;
+			f.listing.state = ListState::Old;
+			CHECK(Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }) }).text == OlderLoaderText());
+			f.listing.state = ListState::NotReady;
+			CHECK(Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }) }).text == StatusText(kNotReady));
+			f.listing.state = ListState::Format;
+			CHECK(!Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }) }).ok);
+			f.listing.state = ListState::Error;
+			CHECK(!Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }) }).ok);
+			CHECK(f.calls.empty() && f.audit.empty());
+		}
+
+		// A backend without the calls is the older-loader state.
+		{
+			SetFake f;
+			f.be.listSettings = nullptr;
+			f.be.setSetting = nullptr;
+			CHECK(Apply(f.be, adm, { sop({ "Lamps", "Light", "Radius", "1" }) }).text == OlderLoaderText());
+		}
+
+		// NoteSettingsChanged tells listeners the settings section at the current revision.
+		{
+			SetFake f;
+			NoteSettingsChanged();
+			CHECK(f.heard == 1 && f.lastSections == kSectionSettings && f.lastRevision == Revision());
+		}
 	}
 
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);

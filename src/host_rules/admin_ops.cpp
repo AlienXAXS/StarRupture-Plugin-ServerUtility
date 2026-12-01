@@ -59,8 +59,9 @@ namespace
 	// One validated op, ready to apply.
 	struct Planned
 	{
-		enum class Kind { Model, Set, Remove, Clear, Kick, ReloadRules, ReloadPlayers, Server } kind = Kind::Model;
+		enum class Kind { Model, Set, Remove, Clear, Kick, ReloadRules, ReloadPlayers, Server, Setting } kind = Kind::Model;
 		std::string id, flags, reason;
+		std::string plugin, section, key, value;   // Setting only
 		int         stackSize = 0;
 		std::string audit;      // what the audit line says
 		unsigned    sections = 0;
@@ -237,6 +238,38 @@ namespace
 			return true;
 		}
 
+		if (n == "setting.set")
+		{
+			using namespace PluginSettingsModel;
+			if (!Need(op, 4, error)) return false;
+			if (!be.listSettings || !be.setSetting) { error = OlderLoaderText(); return false; }
+			if (!FitsCap(op.args[3])) { error = "that value is too long for a plugin setting"; return false; }
+
+			const Listing listing = be.listSettings();
+			if (listing.state != ListState::Ok) { error = ListStateText(listing.state); return false; }
+
+			// Exact names: the list is the loader's own, and a name that is not in it is not a setting.
+			const Setting* found = nullptr;
+			for (const Setting& s : listing.list.settings)
+				if (s.plugin == op.args[0] && s.section == op.args[1] && s.key == op.args[2]) { found = &s; break; }
+			if (!found) { error = StatusText(kNoSetting); return false; }
+			if (!IsEditable(*found)) { error = StatusText(kRefused); return false; }
+			if (IsLong(*found)) { error = "that setting is too long to change here; edit the plugin's config file"; return false; }
+
+			// The loader judges the value first; nothing is written until every op has passed.
+			const int check = be.setSetting(found->plugin, found->section, found->key, op.args[3], true);
+			if (check < 0) { error = StatusText(check); return false; }
+
+			out.kind = Planned::Kind::Setting;
+			out.plugin = found->plugin;
+			out.section = found->section;
+			out.key = found->key;
+			out.value = op.args[3];
+			out.audit = "setting.set " + OneLine(found->plugin) + "." + OneLine(found->section) + "." + OneLine(found->key);
+			out.sections = kSectionSettings;
+			return true;
+		}
+
 		error = "unknown op " + OneLine(n);
 		return false;
 	}
@@ -283,6 +316,11 @@ namespace AdminOps
 		for (const Op& op : ops)
 			if ((op.name == "rules.reload" || op.name == "players.reload") && ops.size() > 1)
 				return fail("a reload cannot be combined with other ops");
+
+		// A plugin setting is written by the loader at once and cannot be rolled back with the rest.
+		for (const Op& op : ops)
+			if (op.name == "setting.set" && ops.size() > 1)
+				return fail("a plugin setting change cannot be combined with other ops");
 
 		// Check everything first; the working copies carry earlier ops into later ones.
 		RulesModel::Model model = be.getModel();
@@ -354,6 +392,14 @@ namespace AdminOps
 				if (be.setStackSize(p.stackSize, SourceText(caller), error)) applied(p);
 				else if (failure.empty()) failure = error;
 				break;
+			case Planned::Kind::Setting:
+			{
+				const int code = be.setSetting(p.plugin, p.section, p.key, p.value, false);
+				if (code == PluginSettingsModel::kOk) { applied(p); text = PluginSettingsModel::StatusText(code); }
+				else if (code == PluginSettingsModel::kUnchanged) text = PluginSettingsModel::StatusText(code);
+				else if (failure.empty()) failure = PluginSettingsModel::StatusText(code);
+				break;
+			}
 			default:
 				break;
 			}
@@ -369,7 +415,9 @@ namespace AdminOps
 		}
 
 		// Whatever was applied counts as a change, even when a later step failed.
-		if (sections != 0) Bump(sections);
+		// A settings change leaves the revision alone: other admins' staged edits stay valid.
+		if (sections == kSectionSettings) Notify(g_revision.load(), sections);
+		else if (sections != 0) Bump(sections);
 
 		r.ok = failure.empty();
 		r.text = r.ok ? text : failure;
@@ -416,5 +464,10 @@ namespace AdminOps
 	void NoteCatalogChanged()
 	{
 		Notify(g_revision.load(), kSectionMods);
+	}
+
+	void NoteSettingsChanged()
+	{
+		Notify(g_revision.load(), kSectionSettings);
 	}
 }

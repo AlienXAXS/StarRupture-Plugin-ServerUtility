@@ -7,6 +7,7 @@
 #include "rules_model.h"
 #include "player_ids.h"
 #include "player_list.h"
+#include "plugin_settings_game.h"
 #include "../admin_wire/admin_wire.h"
 #include "../plugin_helpers.h"
 #ifdef MODLOADER_SERVER_BUILD
@@ -55,6 +56,13 @@ namespace InGameAdmin
 		bool                                      g_handlerRegistered = false;
 		bool                                      g_worldRegistered = false;
 		KnownFeatures::PushGate                   g_catalogGate;   // game thread only
+
+		// The plugin settings poll (game thread only): the list as it was when last looked at.
+		constexpr uint64_t                        kSettingsPollMs = 3000;
+		uint64_t                                  g_settingsPolledMs = 0;
+		bool                                      g_settingsHaveBase = false;
+		PluginSettingsModel::ListState            g_settingsState = PluginSettingsModel::ListState::Error;
+		uint64_t                                  g_settingsHash = 0;
 
 		double NowSeconds()
 		{
@@ -268,6 +276,7 @@ namespace InGameAdmin
 			if (sections & AdminOps::kSectionPlayers) add("players");
 			if (sections & AdminOps::kSectionMods) add("mods");
 			if (sections & AdminOps::kSectionServer) add("server");
+			if (sections & AdminOps::kSectionSettings) add(AdminWire::kSectionSettings);
 			return text.empty() ? std::string(AdminWire::kSectionAll) : text;
 		}
 
@@ -378,6 +387,7 @@ namespace InGameAdmin
 		env.snapshot  = &BuildSnapshot;
 		env.runOps    = &RunOps;
 		env.playerRules = &BuildPlayerRules;
+		env.settings  = [] { return PluginSettingsModel::ToWire(PluginSettingsGame::Read()); };
 		env.catalogPush = [](const std::vector<std::string>& rows)
 		{
 			// The mods list only; the ops revision stays. A paced batch is many messages, so the
@@ -434,6 +444,25 @@ namespace InGameAdmin
 		if (const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr())
 			for (const InGameAdminModel::Out& out : model->TakeRulesPushes())
 				SendToConnection(out.conn, out.data);
+
+		// The plugin settings change under the loader (a config reload, another tool). While an admin
+		// is proven, look at the list every few seconds; a new state or hash is announced once. No
+		// file is read: the loader answers from memory. The first look after an admin shows up is
+		// only the baseline.
+		const std::shared_ptr<InGameAdminModel::Server> model = ModelPtr();
+		if (!model || nowMs - g_settingsPolledMs < kSettingsPollMs) return;
+		g_settingsPolledMs = nowMs;
+		if (!model->AnyProven())
+		{
+			g_settingsHaveBase = false;
+			return;
+		}
+		const PluginSettingsModel::Listing now = PluginSettingsGame::Read();
+		const bool changed = g_settingsHaveBase && (now.state != g_settingsState || now.hash != g_settingsHash);
+		g_settingsHaveBase = true;
+		g_settingsState = now.state;
+		g_settingsHash = now.hash;
+		if (changed) AdminOps::NoteSettingsChanged();
 	}
 
 	void NoteRulesChanged(void* playerController)

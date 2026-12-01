@@ -69,6 +69,9 @@ namespace InGameAdminModel
 		// server enforces it for this player. Asked only for a connection the server has answered
 		// "none" or "paired" (no admin tool); the model sends nothing of it to anyone else.
 		std::function<AdminWire::PlayerRules(ConnId conn, const std::string& playerId)> playerRules;
+		// Game thread. The plugin settings the mod loader lists, as the wire carries them. Absent:
+		// a settings request gets no reply.
+		std::function<AdminWire::SettingsList()>       settings;
 	};
 
 	// ---- what the player rules reply is made from (no game types: unit tested) ----
@@ -127,6 +130,9 @@ namespace InGameAdminModel
 		// The same, and the connection's ID as the server reads it now is still the ID it proved.
 		// What a flag that grants something must ask: the ID can change between packets.
 		bool IsProvenAs(ConnId conn, const std::string& currentId) const;
+		// Some connection is proven and its ID still has the Admin flag: someone who could read
+		// the plugin settings is there.
+		bool AnyProven() const;
 
 		// RCON `admin pair`: a one-time code for this ID. False with a reason when
 		// the ID has no flag that needs proof. Any thread.

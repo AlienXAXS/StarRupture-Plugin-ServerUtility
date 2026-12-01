@@ -2,6 +2,7 @@
 #include "host_rules.h"
 #include "player_ids.h"
 #include "player_list.h"
+#include "plugin_settings_game.h"
 #include "removal.h"
 #include "../plugin_helpers.h"
 #include "../cheats/op_stack_game.h"
@@ -83,6 +84,11 @@ namespace
 		};
 		be.getStackSize   = [] { return OpStackGame::Get(); };
 		be.setStackSize   = [](int size, const std::string& source, std::string& e) { return OpStackGame::SetSetting(size, source, e); };
+		be.listSettings   = [] { return PluginSettingsGame::Read(); };
+		be.setSetting     = [](const std::string& plugin, const std::string& section, const std::string& key, const std::string& value, bool checkOnly)
+		{
+			return PluginSettingsGame::Set(plugin, section, key, value, checkOnly);
+		};
 		be.audit          = [](const std::string& line) { LOG_INFO("%s", line.c_str()); };
 		return be;
 	}

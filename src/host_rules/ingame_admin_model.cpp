@@ -647,13 +647,15 @@ namespace InGameAdminModel
 			// Anything else is for a proven connection only.
 			if (!c.proven || !admin)
 				return out;
-			if (m.tag != Tag::Snap && m.tag != Tag::Ops)
+			if (m.tag != Tag::Snap && m.tag != Tag::Ops && m.tag != Tag::SettingsReq)
 				return out;
 		}
 
 		// The game-thread work runs outside the model lock.
 		if (m.tag == Tag::Snap)
 			return SnapshotMessages(m.sections);
+		if (m.tag == Tag::SettingsReq)
+			return env_.settings ? AdminWire::EncodeSettings(env_.settings()) : out;
 		if (m.tag == Tag::Ops && !m.ops.empty() && m.ops.front().name == "catalog.push")
 			return CatalogPush(conn, m);
 		return RunOps(conn, playerId, who, m);
@@ -734,6 +736,19 @@ namespace InGameAdminModel
 		std::lock_guard<std::mutex> lk(mutex_);
 		const auto it = conns_.find(conn);
 		return it != conns_.end() && it->second.proven;
+	}
+
+	bool Server::AnyProven() const
+	{
+		std::vector<std::string> ids;
+		{
+			std::lock_guard<std::mutex> lk(mutex_);
+			for (const auto& kv : conns_)
+				if (kv.second.proven) ids.push_back(kv.second.id);
+		}
+		for (const std::string& id : ids)
+			if (env_.isAdmin && env_.isAdmin(id)) return true;
+		return false;
 	}
 
 	bool Server::IsProvenAs(ConnId conn, const std::string& currentId) const

@@ -195,6 +195,18 @@ namespace PluginSettingsModel
 		return std::string("Plugin settings need ModLoader ") + kMinModLoader + " or newer on the server.";
 	}
 
+	std::string ListStateText(ListState state)
+	{
+		switch (state)
+		{
+		case ListState::Old:      return OlderLoaderText();
+		case ListState::NotReady: return StatusText(kNotReady);
+		case ListState::Format:   return "The mod loader sent a settings list this server does not understand.";
+		case ListState::Error:    return "The server could not read the plugin settings from the mod loader.";
+		default:                  return std::string();
+		}
+	}
+
 	Listing Interpret(bool haveAccessor, int code, const std::string& text)
 	{
 		Listing l;

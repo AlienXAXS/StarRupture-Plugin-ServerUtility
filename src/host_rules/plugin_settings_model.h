@@ -118,6 +118,10 @@ namespace PluginSettingsModel
 		uint64_t  hash = 0;              // HashList of the text; 0 unless state is Ok
 	};
 
+	// The sentence for a list that cannot be used: Old, NotReady, Format and Error each
+	// have their own. Ok has none (empty).
+	std::string ListStateText(ListState state);
+
 	// Turns one read of the loader into a Listing. haveAccessor false is a loader
 	// without the calls (Old). Otherwise code is the loader's answer: kNotReady is
 	// NotReady, any other negative code is Error, and a non-negative code means text
