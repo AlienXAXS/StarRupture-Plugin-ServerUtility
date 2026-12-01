@@ -702,7 +702,7 @@ namespace
 		}
 		for (const AdminView::SettingGroup& group : groups)
 		{
-			ui->SeparatorText(group.plugin.c_str());
+			if (!ui->CollapsingHeader((group.plugin + "##setting_" + group.plugin).c_str())) continue;
 			ui->PushIDStr(group.plugin.c_str());
 			if (ui->BeginTable("##settings", 3, kTableFlags))
 			{
