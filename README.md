@@ -36,6 +36,15 @@ Blocks a known exploit in the game's built-in HTTP server that allows unauthenti
 
 See the [vulnerability announcement](https://wiki.starrupture-utilities.com/en/dedicated-server/Vulnerability-Announcement) for details.
 
+### Server Admin Window
+An in-game window for managing the server from inside the game. It comes from the client file (`ServerUtility-Client-*.zip`), which is installed on the admin's own PC the same way as the server file.
+
+- **Open it:** press `F8` (the default). The key is the `ToggleKey` setting in the `[Window]` section of `ServerUtility.ini`. Setting `Open=1` in the same section opens the window too.
+- **Become an admin:**
+  1. Join the server.
+  2. In the server's RCON console, run `admin pair <id>` with your player ID. It prints a one-time code that works for 10 minutes.
+  3. In the window, type the code into the pairing box and press **Pair**.
+
 ### Admin API
 
 An HTTP JSON API for remote server administration.
