@@ -307,7 +307,7 @@ All endpoints return `{"ok": false, "error": "<reason>"}` on failure, with an ap
 
 > **Requires [StarRupture-ModLoader](https://github.com/AlienXAXS/StarRupture-ModLoader)** to be installed first.
 
-> **Needs ModLoader 1.27.0 or newer (plugin interface 79).** Older loaders refuse to load this build of ServerUtility and say a newer loader is needed.
+> **Needs Mod Loader 1.27.0 or newer on the server, and 1.28.0 or newer on the client (Server Admin window and player view).** Older loaders refuse to load this build of ServerUtility and say a newer loader is needed.
 
 ServerUtility takes its game addresses and member offsets from the mod loader's version object map (the version map), so the same DLL runs on every server build the version map covers. The plugin has no values of its own. If the version map has no row for one of the engine members behind a single feature (the player list, admin player actions, the gatherable relevancy fix, the RCON `save` command or player lookup), that feature is switched off and the log says so. If it has no row for anything else the plugin needs, the plugin is refused. After a game update, update the mod loader to get the new rows.
 

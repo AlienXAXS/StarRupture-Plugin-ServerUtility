@@ -1,7 +1,7 @@
 - Mod rules for servers (new): server admins choose which mod features players may use on their server, for example BetterCheats' cheats. Mods that support it follow the server's rules, and players with ServerUtility can see what the server allows.
 - Server Admin window: set those rules and manage your server from inside the game. It's in the client zip and goes on the admin's own PC. Press F6 to open it (change it with `ToggleKey` under `[Window]` in `ServerUtility.ini`). To pair: join the server, run `admin add <id>`, then `admin pair <id>` in the RCON console, and enter the one-time code (it lasts 10 minutes).
 - Version map: now gets its game data from the version object map (version map), so it keeps working after a game update. If an update moves something, only what needs it turns off until the version map is updated, and ModLoader.log says what.
-- Needs ModLoader 1.27.0 or newer (plugin interface 79).
+- Needs Mod Loader 1.27.0 or newer on the server, and 1.28.0 or newer on the client (Server Admin window and player view).
 - The auto-profession patch that goes with Max Players now reads the Soldier value from the game's own data instead of a fixed number. If the game build has no such entry, the patch stays off and the log says so.
 - The RCON player list now uses the world the mod loader supplies, which stays right after a game update, and is refreshed on the game thread instead of a background thread.
-- With ModLoader 1.28.0 or newer, ServerUtility shows in the mod loader's Browse list, marked Server. It can't be installed from Browse.
+- ServerUtility shows in the mod loader's Browse list, marked Server. It can't be installed from Browse.
