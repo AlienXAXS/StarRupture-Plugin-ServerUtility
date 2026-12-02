@@ -274,3 +274,15 @@ jobs:
           display_name: "ServerUtility Server ${{ steps.tag.outputs.TAG }}"
           description: "Changelog: https://github.com/${{ github.repository }}/releases/tag/${{ steps.tag.outputs.TAG }}"
           version: ${{ steps.tag.outputs.NEXUS_VERSION }}
+
+      - name: Upload Client build to Nexus Mods
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUS_APIKEY }}
+          file_id: "8503437"
+          filename: ${{ github.workspace }}\ServerUtility-Client-${{ steps.tag.outputs.TAG }}.zip
+          archive_existing_version: true
+          allow_mod_manager_download: false
+          display_name: "ServerUtility Client ${{ steps.tag.outputs.TAG }}"
+          description: "Changelog: https://github.com/${{ github.repository }}/releases/tag/${{ steps.tag.outputs.TAG }}"
+          version: ${{ steps.tag.outputs.NEXUS_VERSION }}
