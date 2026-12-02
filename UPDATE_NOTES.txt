@@ -6,3 +6,4 @@
 - The RCON player list now uses the world the mod loader supplies, which stays right after a game update, and is refreshed on the game thread instead of a background thread.
 - ServerUtility shows in the mod loader's Browse list, marked Server. It can't be installed from Browse.
 - Admin API: the give endpoint now returns how many items were added, and reports a failure when nothing could be added (for example, a full inventory).
+- Docs: new guide for mod authors, "Add your mod's rules to ServerUtility" (docs/mod-rules.md), on declaring features so a server's rules can turn them off.

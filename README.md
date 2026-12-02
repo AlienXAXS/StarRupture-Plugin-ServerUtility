@@ -83,6 +83,8 @@ Rules that name a mod or feature the server doesn't know about are listed at the
 
 To turn a feature off for players: open the mod, set its row to **Deny**, press **Apply**. From then on players see that feature as turned off. To let only admins use it, choose **Admins only** instead.
 
+Mod authors: [Add your mod's rules to ServerUtility](docs/mod-rules.md) shows how a mod's features appear here and how the mod follows these rules.
+
 <!-- IMAGE: su-admin-mods.png | Mods tab as an admin: one mod open, the Rule drop-down on one row, one changed row marked with *, the Apply and Revert buttons at the bottom -->
 
 ##### Players
