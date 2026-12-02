@@ -27,14 +27,14 @@ jobs:
       - name: Checkout Plugin SDK
         uses: actions/checkout@v4
         with:
-          repository: AlienXAXS/StarRupture-Plugin-SDK
+          repository: StarRupture-ModLoader/StarRupture-Plugin-SDK
           ref: ${{ inputs.sdk_ref }}
           path: plugin-sdk
 
       - name: Checkout Game SDK
         uses: actions/checkout@v4
         with:
-          repository: AlienXAXS/StarRupture-Game-SDK
+          repository: StarRupture-ModLoader/StarRupture-Game-SDK
           ref: ${{ inputs.game_sdk_ref }}
           path: game-sdk
 

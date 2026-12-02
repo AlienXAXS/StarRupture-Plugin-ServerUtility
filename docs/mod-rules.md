@@ -2,7 +2,7 @@
 
 A server host can use ServerUtility to turn parts of your mod off for the players on their server. This page shows what your mod does to take part. There is no ServerUtility change and no separate rules API: your mod lists its **features**, and the host's rules switch those features off and on.
 
-The worked example is [BetterCheats](https://github.com/AlienXAXS/StarRupture-Plugin-BetterCheats), which does this for its own sections.
+The worked example is [BetterCheats](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterCheats), which does this for its own sections.
 
 ## 1. Declare your features
 

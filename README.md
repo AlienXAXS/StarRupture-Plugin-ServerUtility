@@ -307,7 +307,7 @@ All endpoints return `{"ok": false, "error": "<reason>"}` on failure, with an ap
 
 3. After the first launch, edit `Plugins\config\ServerUtility.ini` and set `Enabled=1` in the `[General]` section.
 
-> **Requires [StarRupture-ModLoader](https://github.com/AlienXAXS/StarRupture-ModLoader)** to be installed first.
+> **Requires [StarRupture-ModLoader](https://github.com/StarRupture-ModLoader/StarRupture-ModLoader)** to be installed first.
 
 > **Needs Mod Loader 1.27.0 or newer on the server, and 1.28.0 or newer on the client (Server Admin window and player view).** Older loaders refuse to load this build of ServerUtility and say a newer loader is needed.
 
@@ -332,7 +332,7 @@ On a dedicated server, keep the mod loader up to date. It carries the version ma
 
 ## Building from Source
 
-Requires Visual Studio 2022 and the [StarRupture-Plugin-SDK](https://github.com/AlienXAXS/StarRupture-Plugin-SDK).
+Requires Visual Studio 2022 and the [StarRupture-Plugin-SDK](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK).
 
 Clone the repo, open `ServerUtility.sln`, and build the `Server Release|x64` configuration. The output DLL will be placed in `build\Server Release\Plugins\`.
 
