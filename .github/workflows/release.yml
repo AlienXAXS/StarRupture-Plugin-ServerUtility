@@ -163,18 +163,39 @@ jobs:
           $ws       = $env:GITHUB_WORKSPACE
           $name     = "ServerUtility"
 
-          # Read interface version range from the checked-out Plugin SDK header.
+          # Read the newest interface level from the checked-out Plugin SDK header.
           $header   = Get-Content "$ws\plugin-sdk\include\plugin_interface.h" -Raw
-          $matchMin = [regex]::Match($header, '#define\s+PLUGIN_INTERFACE_VERSION_MIN\s+(\d+)')
           $matchMax = [regex]::Match($header, '#define\s+PLUGIN_INTERFACE_VERSION_MAX\s+(\d+)')
-          if (-not $matchMin.Success) { throw "Could not find PLUGIN_INTERFACE_VERSION_MIN in plugin_interface.h" }
+          $matchBase = [regex]::Match($header, '#define\s+PLUGIN_INTERFACE_BASELINE\s+(\d+)')
           if (-not $matchMax.Success) { throw "Could not find PLUGIN_INTERFACE_VERSION_MAX in plugin_interface.h" }
-          $ifaceMin = [int]$matchMin.Groups[1].Value
+          if (-not $matchBase.Success) { throw "Could not find PLUGIN_INTERFACE_BASELINE in plugin_interface.h" }
           $ifaceMax = [int]$matchMax.Groups[1].Value
-          Write-Host "Interface version range: [$ifaceMin, $ifaceMax]"
+
+          # The interface level a variant needs: its PLUGIN_NEEDS_INTERFACE in Shared.props.
+          # An entry whose Condition names the other variant is not that variant's. With no
+          # entry, the plugin needs the header's PLUGIN_INTERFACE_BASELINE.
+          function Get-PluginInterfaceNeed([string]$Variant) {
+            $xml = [xml][System.IO.File]::ReadAllText("$ws\Shared.props")
+            $need = $null
+            foreach ($el in $xml.GetElementsByTagName('PreprocessorDefinitions')) {
+              $cond = ''
+              for ($n = $el; $n -is [System.Xml.XmlElement]; $n = $n.ParentNode) { $cond += ' ' + $n.GetAttribute('Condition') }
+              $namesThis  = $cond -match "(?<![A-Za-z])$Variant(?![A-Za-z])"
+              $namesOther = $cond -match "(?<![A-Za-z])$(if ($Variant -eq 'Client') { 'Server' } else { 'Client' })(?![A-Za-z])"
+              if (-not $namesThis -and $namesOther) { continue }
+              foreach ($token in ($el.InnerText -split ';')) {
+                if ($token.Trim() -match '^PLUGIN_NEEDS_INTERFACE=(\d{1,4})$') { $need = [int]$Matches[1] }
+              }
+            }
+            if ($null -eq $need) { $need = [int]$matchBase.Groups[1].Value }
+            return $need
+          }
 
           foreach ($variant in @("Server", "Client")) {
             $varLower = $variant.ToLower()
+            $ifaceMin = Get-PluginInterfaceNeed $variant
+            if ($ifaceMin -gt $ifaceMax) { throw "$variant needs interface $ifaceMin, above the SDK's $ifaceMax." }
+            Write-Host "$variant interface range: [$ifaceMin, $ifaceMax]"
 
             # Individual DLL
             $dllSrc = "$ws\build\$variant Release\Plugins\$name.dll"
